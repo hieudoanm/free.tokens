@@ -1,0 +1,8 @@
+/target
+Cargo.lock.bak
+
+# macOS
+.DS_Store
+
+# Local state (never commit keys or caches)
+*.local.json

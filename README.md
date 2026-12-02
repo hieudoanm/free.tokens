@@ -1,0 +1,105 @@
+# free.tokens
+
+A local, open-source proxy that aggregates **free-tier LLM providers** behind
+a single OpenAI-compatible `/v1` endpoint — inspired by
+[freellmapi](https://github.com/tashfeenahmed/freellmapi), rebuilt in Rust
+for local-first use. Point opencode, curl, or any OpenAI-compatible client
+at `http://127.0.0.1:8787/v1` and get smart routing + failover across
+providers for free.
+
+- **Local-first** — keys stay in `~/.local/share/free-tokens/keys.json`
+  (mode 0600), the server binds to loopback only, nothing phones home.
+- **Provider registry** — 13 OpenAI-compatible free-tier providers
+  (Google AI Studio, Groq, Cerebras, NVIDIA NIM, Mistral, OpenRouter,
+  Pollinations, LLMTR, Hugging Face, Zhipu, SiliconFlow, Routeway,
+  Ollama Cloud, Reka).
+- **Live model catalog** — `/v1/models` is the union of every provider's
+  `/models`, cached for 15 minutes.
+- **Failover routing** — a request tries each credentialed provider that
+  serves the model; 429/5xx benched in memory, 4xx skipped.
+- **OpenCode integration** — `free-tokens setup` writes the provider entry
+  to `~/.config/opencode/opencode.json` and the credential to
+  `~/.local/share/opencode/auth.json`.
+
+## Quickstart
+
+```bash
+cargo build --release -p free-tokens-cli
+
+# 1. Add keys (or export provider env vars — GEMINI_API_KEY etc.)
+./target/release/free-tokens keys add google <key>
+./target/release/free-tokens keys import-env   # picks up *_API_KEY env vars
+
+# 2. Start the proxy (catalog refreshes on start with --refresh)
+./target/release/free-tokens serve --refresh
+
+# 3. Verify
+curl http://127.0.0.1:8787/v1/models
+curl http://127.0.0.1:8787/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"gemini-2.5-flash","messages":[{"role":"user","content":"hi"}]}'
+
+# 4. Wire up opencode
+./target/release/free-tokens setup
+```
+
+Then in opencode: `opencode run --model freetokens/gemini-2.5-flash "..."`
+or just let the configured default (`freetokens/<model>`) apply.
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `free-tokens serve [--port 8787] [--refresh]` | Run the local proxy |
+| `free-tokens keys add <provider> <key> [--label]` | Store a key |
+| `free-tokens keys import-env` | Import `*_API_KEY` env vars |
+| `free-tokens keys list` / `remove <id>` / `test <id>` | Manage keys |
+| `free-tokens models [--refresh] [--provider <id>]` | List catalog |
+| `free-tokens providers` | Registry + signup URLs |
+| `free-tokens setup [--agent opencode] [--url ...] [--model <id>] [--dry-run]` | Write client config |
+| `free-tokens doctor` | Check keys, catalog, opencode wiring |
+
+## HTTP API
+
+- `GET /v1/models` — aggregated model list (OpenAI shape + `providers` map)
+- `POST /v1/chat/completions` — OpenAI chat completions, streaming (`stream:
+  true` → SSE passthrough) and non-streaming, with provider failover
+- `GET /health`
+
+## Configuration
+
+- Key store: `~/.local/share/free-tokens/keys.json` (0600)
+- Catalog cache: `~/.local/share/free-tokens/catalog-cache.json` (15 min TTL)
+- Env vars: each provider's `env_key` (+ aliases like `OPEN_ROUTER_API_KEY`,
+  `GOOGLE_API_KEY`) is read live — no import needed
+- XDG dirs respected (`XDG_CONFIG_HOME`, `XDG_DATA_HOME`)
+
+## Repository layout
+
+```text
+free.tokens/
+├── crates/
+│   ├── free-tokens-core/   # providers, keys, catalog, router, server, opencode
+│   └── free-tokens-cli/    # `free-tokens` binary (clap)
+├── Cargo.toml              # workspace
+├── Makefile                # help/build/test/lint/fmt/install targets
+└── package.json            # workspace metadata (author/license convention)
+```
+
+## Development
+
+```bash
+cargo build --workspace
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo fmt --all -- --check
+```
+
+Adding a provider: append a `ProviderDef` to `REGISTRY` in
+`crates/free-tokens-core/src/providers.rs` — only OpenAI-compatible
+`/chat/completions` + `/models` endpoints belong there; other dialects need a
+dedicated adapter.
+
+## License
+
+MIT

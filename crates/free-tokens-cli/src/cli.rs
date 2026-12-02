@@ -1,0 +1,516 @@
+use anyhow::{Context, Result, bail};
+use clap::{Args, Subcommand};
+use free_tokens_core::{
+    keys::{KeyStoreError, Store},
+    opencode, paths, providers,
+    types::ModelEntry,
+};
+use serde_json::{Value, json};
+use std::path::Path;
+use std::process::Command;
+
+pub const DEFAULT_PORT: u16 = 8787;
+pub const DEFAULT_HOST: &str = "127.0.0.1";
+
+#[derive(Args)]
+pub struct ServeArgs {
+    /// Address to bind. Keep loopback — the proxy holds plaintext keys.
+    #[arg(long, default_value = DEFAULT_HOST)]
+    pub host: String,
+    #[arg(long, default_value_t = DEFAULT_PORT)]
+    pub port: u16,
+    /// Refresh the model catalog before serving.
+    #[arg(long)]
+    pub refresh: bool,
+}
+
+#[derive(Args)]
+pub struct KeysArgs {
+    #[command(subcommand)]
+    pub command: KeysCommand,
+}
+
+#[derive(Subcommand)]
+pub enum KeysCommand {
+    /// Add a key: `free-tokens keys add groq gsk_... [--label work]`
+    Add {
+        provider: String,
+        key: String,
+        #[arg(long)]
+        label: Option<String>,
+    },
+    /// Import keys from provider env vars (GROQ_API_KEY, ...).
+    ImportEnv,
+    /// List stored keys (values are never printed).
+    List,
+    /// Remove a key by id (see `keys list`).
+    Remove { id: String },
+    /// Test a stored key against the provider's /models endpoint.
+    Test { id: String },
+}
+
+#[derive(Args)]
+pub struct ModelsArgs {
+    /// Refresh from providers before listing.
+    #[arg(long)]
+    pub refresh: bool,
+    /// Only list models for one provider.
+    #[arg(long)]
+    pub provider: Option<String>,
+}
+
+#[derive(Args)]
+pub struct SetupArgs {
+    /// Which agent to configure (only opencode for now).
+    #[arg(long, default_value = "opencode")]
+    pub agent: String,
+    /// Base URL of the local proxy.
+    #[arg(long, default_value = "http://127.0.0.1:8787")]
+    pub url: String,
+    /// Default model id (must exist in the catalog; first model otherwise).
+    #[arg(long)]
+    pub model: Option<String>,
+    /// Write config without touching files (print to stdout).
+    #[arg(long)]
+    pub dry_run: bool,
+}
+
+pub async fn serve(args: ServeArgs) -> Result<()> {
+    let state = crate::shared_state().await?;
+    let store = state.store.read().await;
+    tracing::info!("key store: {} key(s)", store.all().len());
+    drop(store);
+
+    if args.refresh {
+        refresh_catalog(&state).await;
+    } else {
+        let catalog = state.catalog.clone();
+        let loaded = catalog.load_cache().await;
+        tracing::info!(
+            "catalog cache {}",
+            if loaded { "loaded" } else { "empty/stale" }
+        );
+    }
+
+    let app = free_tokens_core::server::build_router(state);
+    let listener = tokio::net::TcpListener::bind((args.host.as_str(), args.port)).await?;
+    tracing::info!(
+        "free.tokens listening on http://{}:{}/v1",
+        args.host,
+        args.port
+    );
+    axum::serve(listener, app).await?;
+    Ok(())
+}
+
+async fn refresh_catalog(state: &free_tokens_core::server::AppState) {
+    let store = state.store.read().await;
+    let n = state.catalog.refresh(&store).await;
+    tracing::info!("catalog refreshed: {n} model(s)");
+}
+
+pub async fn keys(args: KeysArgs) -> Result<()> {
+    paths::ensure_data_dir()?;
+    match args.command {
+        KeysCommand::Add {
+            provider,
+            key,
+            label,
+        } => {
+            let pid = providers::ProviderId::parse(&provider).with_context(|| {
+                format!("unknown provider '{provider}' — see `free-tokens providers`")
+            })?;
+            let mut store = Store::load()?;
+            let rec = store.add(pid, key, label);
+            store.save()?;
+            println!("added {} (id: {})", pid.as_str(), rec.id);
+        }
+        KeysCommand::ImportEnv => {
+            let mut store = Store::load()?;
+            let mut added = 0;
+            for def in providers::all() {
+                for var in std::iter::once(def.env_key).chain(def.env_aliases.iter().copied()) {
+                    if let Ok(v) = std::env::var(var) {
+                        if !v.trim().is_empty() {
+                            store.add(def.id, v.trim(), Some(format!("env:{var}")));
+                            added += 1;
+                            println!("imported {} from {}", def.id.as_str(), var);
+                            break;
+                        }
+                    }
+                }
+            }
+            if added == 0 {
+                println!("no provider env vars set");
+            }
+            store.save()?;
+        }
+        KeysCommand::List => {
+            let store = Store::load()?;
+            if store.is_empty() {
+                println!("no keys stored — `free-tokens keys add <provider> <key>`");
+                return Ok(());
+            }
+            for k in store.all() {
+                println!(
+                    "{:<24} {:<14} {:<8} failures={} {}",
+                    k.id,
+                    k.provider.as_str(),
+                    if k.enabled { "enabled" } else { "disabled" },
+                    k.failures,
+                    k.label.as_deref().unwrap_or("")
+                );
+            }
+        }
+        KeysCommand::Remove { id } => {
+            let mut store = Store::load()?;
+            match store.remove(&id) {
+                Ok(k) => {
+                    store.save()?;
+                    println!("removed {} ({})", k.id, k.provider.as_str());
+                }
+                Err(KeyStoreError::NotFound(_)) => bail!("no key with id '{id}'"),
+                Err(e) => return Err(e.into()),
+            }
+        }
+        KeysCommand::Test { id } => {
+            let store = Store::load()?;
+            let key = store
+                .all()
+                .iter()
+                .find(|k| k.id == id)
+                .with_context(|| format!("no key with id '{id}'"))?;
+            let def = providers::get(key.provider);
+            let url = format!("{}/models", def.base_url.trim_end_matches('/'));
+            let res = reqwest_get(&url, &key.key, def).await?;
+            match res {
+                Ok(status) if status.is_success() => {
+                    println!("{}: OK (HTTP {})", id, status.as_u16());
+                }
+                Ok(status) => println!("{}: HTTP {} — key may be invalid", id, status.as_u16()),
+                Err(e) => println!("{}: request failed: {e}", id),
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn reqwest_get(
+    url: &str,
+    key: &str,
+    def: &providers::ProviderDef,
+) -> Result<reqwest::Result<reqwest::StatusCode>> {
+    let client = reqwest::Client::new();
+    let mut req = client.get(url).timeout(def.timeout);
+    for (k, v) in def.extra_headers {
+        req = req.header(*k, *v);
+    }
+    if !key.is_empty() {
+        req = req.bearer_auth(key);
+    }
+    Ok(req.send().await.map(|r| r.status()))
+}
+
+pub async fn models(args: ModelsArgs) -> Result<()> {
+    paths::ensure_data_dir()?;
+    let state = crate::shared_state().await?;
+    let store = state.store.read().await;
+    let catalog = state.catalog.clone();
+    drop(store);
+
+    let loaded = catalog.load_cache().await;
+    if args.refresh || !loaded {
+        let store = state.store.read().await;
+        let n = catalog.refresh(&store).await;
+        eprintln!("catalog: {n} model(s)");
+    }
+
+    let mut models = catalog.models().await;
+    if let Some(pid) = &args.provider {
+        let pid = providers::ProviderId::parse(pid)
+            .with_context(|| format!("unknown provider '{pid}'"))?;
+        models.retain(|m| m.providers.contains_key(pid.as_str()));
+    }
+    for m in &models {
+        let provs: Vec<&str> = m.providers.keys().map(String::as_str).collect();
+        println!(
+            "{:<48} ctx={:<7} [{}]",
+            m.id,
+            m.context_length
+                .map(|c| c.to_string())
+                .unwrap_or_else(|| "-".into()),
+            provs.join(", ")
+        );
+    }
+    println!("\n{} model(s)", models.len());
+    Ok(())
+}
+
+pub fn providers() -> Result<()> {
+    for def in providers::all() {
+        let env_var = std::iter::once(def.env_key)
+            .chain(def.env_aliases.iter().copied())
+            .find(|v| std::env::var(v).is_ok_and(|x| !x.trim().is_empty()));
+        let env = env_var.map(|_| " (env set)").unwrap_or("");
+        println!("{:<14} {}", def.id.as_str(), def.name);
+        println!("  base:    {}", def.base_url);
+        println!("  key:     {}{}", env_var.unwrap_or(def.env_key), env);
+        println!("  signup:  {}", def.signup_url);
+        println!("  notes:   {}", def.notes);
+    }
+    Ok(())
+}
+
+pub async fn setup(args: SetupArgs) -> Result<()> {
+    if args.agent != "opencode" {
+        bail!("only --agent opencode is supported for now");
+    }
+    paths::ensure_data_dir()?;
+    let state = crate::shared_state().await?;
+
+    // Ensure the catalog is populated so the models map is real.
+    let catalog = state.catalog.clone();
+    if !catalog.load_cache().await {
+        let store = state.store.read().await;
+        let n = catalog.refresh(&store).await;
+        eprintln!("catalog: {n} model(s)");
+    }
+    let models: Vec<ModelEntry> = catalog.models().await;
+    if models.is_empty() {
+        bail!(
+            "catalog is empty — add at least one provider key (`free-tokens keys add`) and retry"
+        );
+    }
+    let default = args.model.clone().or_else(|| pick_default_model(&models));
+    if let Some(dm) = &default {
+        if !models.iter().any(|m| &m.id == dm) {
+            bail!("model '{dm}' not in catalog — pick one from `free-tokens models`");
+        }
+    }
+
+    let fragment = opencode::provider_fragment(&args.url, &models, default.as_deref());
+    let auth = opencode::auth_fragment();
+
+    if args.dry_run {
+        println!("{}", serde_json::to_string_pretty(&fragment)?);
+        println!("--- auth.json ---");
+        println!("{}", serde_json::to_string_pretty(&auth)?);
+        return Ok(());
+    }
+
+    write_json_merge(&opencode::config_path(), &fragment)?;
+    write_json_merge(&opencode::auth_path(), &auth)?;
+
+    for stale in opencode::stale_overrides() {
+        clear_stale_options(&stale)?;
+        println!("cleared stale freetokens options in {}", stale.display());
+    }
+
+    println!("opencode configured:");
+    println!("  config: {}", opencode::config_path().display());
+    println!("  auth:   {}", opencode::auth_path().display());
+    if let Some(dm) = &default {
+        println!("  model:  freetokens/{dm}");
+    }
+    println!("start the proxy with `free-tokens serve` (or `free-tokens serve --refresh`)");
+    Ok(())
+}
+
+/// Provider preference for the default model — direct providers with reliable
+/// free tiers first, aggregators and keyless tiers last. OpenRouter keys are
+/// the most likely to be absent/invalid, so they rank near the bottom.
+fn provider_rank(pid: &str) -> u8 {
+    match pid {
+        "google" => 0,
+        "groq" => 1,
+        "cerebras" => 2,
+        "nvidia" => 3,
+        "mistral" => 4,
+        "zhipu" => 5,
+        "huggingface" => 6,
+        "siliconflow" => 7,
+        "ollama-cloud" => 8,
+        "reka" => 9,
+        "llmtr" => 10,
+        "routeway" => 11,
+        "openrouter" => 12,
+        "pollinations" => 13,
+        _ => 14,
+    }
+}
+
+/// Pick a sane default model: among models served by the best-ranked
+/// provider, prefer a "flash"-class chat model. Catalog order is
+/// alphabetical, so `models.first()` is usually an image or audio model —
+/// never a good agent default.
+fn pick_default_model(models: &[ModelEntry]) -> Option<String> {
+    let best_rank = models
+        .iter()
+        .flat_map(|m| m.providers.keys().map(|p| provider_rank(p)))
+        .min()?;
+    let tier: Vec<&ModelEntry> = models
+        .iter()
+        .filter(|m| m.providers.keys().any(|p| provider_rank(p) == best_rank))
+        .collect();
+    tier.iter()
+        .find(|m| m.id.contains("flash"))
+        .or_else(|| tier.first())
+        .map(|m| m.id.clone())
+}
+
+fn read_json(path: &Path) -> Result<Value> {
+    match std::fs::read_to_string(path) {
+        Ok(t) => Ok(serde_json::from_str(&t).unwrap_or_else(|_| json!({}))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(json!({})),
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn write_json_merge(path: &Path, fragment: &Value) -> Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let existing = read_json(path)?;
+    let merged = opencode::merge_config(&existing, fragment);
+    let mut text = serde_json::to_string_pretty(&merged)?;
+    text.push('\n');
+    std::fs::write(path, text)?;
+    Ok(())
+}
+
+fn clear_stale_options(path: &Path) -> Result<()> {
+    let text = std::fs::read_to_string(path)?;
+    let mut v: Value = serde_json::from_str(&text).with_context(|| {
+        format!(
+            "cannot parse {} (JSONC?) — edit it manually",
+            path.display()
+        )
+    })?;
+    if let Some(opts) = v
+        .pointer_mut("/provider/freetokens/options")
+        .and_then(|o| o.as_object_mut())
+    {
+        opts.remove("apiKey");
+        opts.remove("baseURL");
+        if opts.is_empty() {
+            // Leave an empty options object; harmless.
+        }
+    }
+    std::fs::write(path, serde_json::to_string_pretty(&v)? + "\n")?;
+    Ok(())
+}
+
+pub async fn doctor() -> Result<()> {
+    let mut ok = true;
+    let mut check = |name: &str, good: bool, detail: String| {
+        println!("{} {:<28} {}", if good { "✓" } else { "✗" }, name, detail);
+        if !good {
+            ok = false;
+        }
+    };
+
+    let keys_path = paths::keys_path();
+    let store = Store::load()?;
+    check(
+        "key store",
+        !store.is_empty(),
+        format!("{} key(s) at {}", store.all().len(), keys_path.display()),
+    );
+    for k in store.all() {
+        println!(
+            "    {} ({}) enabled={} failures={}",
+            k.id,
+            k.provider.as_str(),
+            k.enabled,
+            k.failures
+        );
+    }
+
+    let env_keys: Vec<String> = providers::all()
+        .iter()
+        .filter(|d| {
+            std::iter::once(d.env_key)
+                .chain(d.env_aliases.iter().copied())
+                .any(|v| std::env::var(v).is_ok_and(|x| !x.trim().is_empty()))
+        })
+        .map(|d| format!("{}={}", d.env_key, d.id.as_str()))
+        .collect();
+    check(
+        "env keys",
+        !env_keys.is_empty(),
+        if env_keys.is_empty() {
+            "none set".into()
+        } else {
+            env_keys.join(", ")
+        },
+    );
+
+    let state = crate::shared_state().await?;
+    let fresh = state.catalog.load_cache().await;
+    let n = state.catalog.models().await.len();
+    check(
+        "model catalog",
+        fresh && n > 0,
+        format!(
+            "{n} model(s), cache {}",
+            if fresh {
+                "fresh"
+            } else {
+                "stale/missing — run `free-tokens serve --refresh` or `models --refresh`"
+            }
+        ),
+    );
+
+    let cfg = opencode::config_path();
+    let configured = read_json(&cfg).ok().and_then(|v| {
+        v.pointer("/provider/freetokens/options/baseURL")
+            .and_then(|b| b.as_str().map(str::to_string))
+    });
+    check(
+        "opencode config",
+        configured.is_some(),
+        configured
+            .map(|u| format!("baseURL={u}"))
+            .unwrap_or_else(|| {
+                format!(
+                    "not configured — run `free-tokens setup opencode` (expected {})",
+                    cfg.display()
+                )
+            }),
+    );
+    let auth_ok = opencode::auth_path().exists()
+        && read_json(&opencode::auth_path())
+            .ok()
+            .and_then(|v| {
+                v.pointer("/freetokens/type")
+                    .and_then(|t| t.as_str().map(str::to_string))
+            })
+            .as_deref()
+            == Some("api");
+    check(
+        "opencode auth",
+        auth_ok,
+        format!("{}", opencode::auth_path().display()),
+    );
+
+    // Probe the local server if it happens to be running.
+    let probe = Command::new("curl")
+        .args(["-fsS", "-m", "2", "http://127.0.0.1:8787/health"])
+        .output();
+    if let Ok(out) = probe {
+        check(
+            "local server",
+            out.status.success(),
+            if out.status.success() {
+                "responding on :8787".into()
+            } else {
+                "not running — `free-tokens serve`".into()
+            },
+        );
+    }
+
+    if !ok {
+        std::process::exit(1);
+    }
+    Ok(())
+}

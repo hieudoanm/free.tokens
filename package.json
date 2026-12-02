@@ -1,0 +1,12 @@
+{
+  "name": "@free-tokens/workspace",
+  "version": "0.1.0",
+  "private": true,
+  "description": "free.tokens — local OpenAI-compatible proxy for free LLM providers",
+  "license": "MIT",
+  "author": {
+    "name": "hieudoanm",
+    "email": "hieu.doan.professional@gmail.com",
+    "url": "https://hieudoanm.github.io"
+  }
+}

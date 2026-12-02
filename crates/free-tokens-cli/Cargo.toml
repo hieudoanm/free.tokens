@@ -1,0 +1,23 @@
+[package]
+name = "free-tokens-cli"
+description = "free.tokens CLI — local OpenAI-compatible proxy for free LLM providers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "free-tokens"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+clap.workspace = true
+free-tokens-core = { path = "../free-tokens-core" }
+reqwest.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

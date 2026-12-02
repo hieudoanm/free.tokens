@@ -1,0 +1,93 @@
+use free_tokens_core::opencode;
+use free_tokens_core::providers::{self, ProviderId};
+use free_tokens_core::types::{ModelEntry, ProviderModelInfo};
+use serde_json::json;
+use std::collections::BTreeMap;
+
+fn model(id: &str) -> ModelEntry {
+    ModelEntry {
+        id: id.into(),
+        owned_by: Some("TestProv".into()),
+        context_length: Some(8192),
+        providers: BTreeMap::from([(
+            "groq".to_string(),
+            ProviderModelInfo {
+                key_label: None,
+                upstream_model: Some(id.into()),
+            },
+        )]),
+    }
+}
+
+#[test]
+fn registry_ids_are_unique_and_parseable() {
+    let mut seen = std::collections::HashSet::new();
+    for def in providers::all() {
+        assert!(seen.insert(def.id), "duplicate provider id");
+        assert_eq!(ProviderId::parse(def.id.as_str()), Some(def.id));
+        assert!(def.base_url.starts_with("https://"));
+        assert!(!def.env_key.is_empty());
+    }
+}
+
+#[test]
+fn models_map_puts_default_first() {
+    let models = vec![model("b-model"), model("a-model")];
+    let map = opencode::models_map(&models, Some("a-model"));
+    let keys: Vec<&String> = map.keys().collect();
+    assert_eq!(keys[0], "a-model");
+    assert_eq!(keys.len(), 2);
+    assert_eq!(map["a-model"]["limit"]["context"], json!(8192));
+}
+
+#[test]
+fn provider_fragment_sets_baseurl_and_model() {
+    let models = vec![model("m1")];
+    let frag = opencode::provider_fragment("http://127.0.0.1:8787", &models, Some("m1"));
+    assert_eq!(frag["model"], json!("freetokens/m1"));
+    assert_eq!(
+        frag["provider"]["freetokens"]["options"]["baseURL"],
+        json!("http://127.0.0.1:8787/v1")
+    );
+    // apiKey must be absent, not null — opencode's schema requires a string
+    // and skips the whole provider entry on `null`.
+    assert!(
+        frag["provider"]["freetokens"]["options"]
+            .get("apiKey")
+            .is_none()
+    );
+    assert!(frag["provider"]["freetokens"]["models"]["m1"].is_object());
+}
+
+#[test]
+fn merge_config_preserves_other_providers() {
+    let existing = json!({
+        "model": "ollama/qwen",
+        "provider": {
+            "ollama": { "models": {} },
+            "freetokens": { "options": { "apiKey": "stale", "baseURL": "http://old" } }
+        }
+    });
+    let fragment = opencode::provider_fragment("http://127.0.0.1:8787", &[model("m1")], Some("m1"));
+    let merged = opencode::merge_config(&existing, &fragment);
+    // ollama provider survives; freetokens options replaced wholesale.
+    assert!(merged["provider"]["ollama"].is_object());
+    assert_eq!(
+        merged["provider"]["freetokens"]["options"]["baseURL"],
+        json!("http://127.0.0.1:8787/v1")
+    );
+    // The whole provider entry is replaced, so the stale apiKey is gone too.
+    assert!(
+        merged["provider"]["freetokens"]["options"]
+            .get("apiKey")
+            .is_none()
+    );
+    assert_eq!(merged["model"], json!("freetokens/m1"));
+}
+
+#[test]
+fn auth_fragment_shape() {
+    let auth = opencode::auth_fragment();
+    assert_eq!(auth["freetokens"]["type"], json!("api"));
+    assert_eq!(auth["freetokens"]["key"], json!(opencode::LOCAL_API_KEY));
+}
