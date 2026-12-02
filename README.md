@@ -25,23 +25,24 @@ providers for free.
 
 ## Quickstart
 
+One command to build, start, verify, and wire up opencode:
+
+```bash
+./scripts/start.sh        # → http://127.0.0.1:8787/v1
+```
+
+Upstream providers currently require a (free) API key — grab one and add it:
+
+```bash
+free-tokens keys add google <key>     # or: keys import-env for *_API_KEY vars
+free-tokens setup                     # point opencode at the proxy
+```
+
+Manual equivalent:
+
 ```bash
 cargo build --release -p free-tokens-cli
-
-# 1. Add keys (or export provider env vars — GEMINI_API_KEY etc.)
-./target/release/free-tokens keys add google <key>
-./target/release/free-tokens keys import-env   # picks up *_API_KEY env vars
-
-# 2. Start the proxy (catalog refreshes on start with --refresh)
 ./target/release/free-tokens serve --refresh
-
-# 3. Verify
-curl http://127.0.0.1:8787/v1/models
-curl http://127.0.0.1:8787/v1/chat/completions \
-  -H 'Content-Type: application/json' \
-  -d '{"model":"gemini-2.5-flash","messages":[{"role":"user","content":"hi"}]}'
-
-# 4. Wire up opencode
 ./target/release/free-tokens setup
 ```
 
@@ -52,7 +53,7 @@ or just let the configured default (`freetokens/<model>`) apply.
 
 | Command | What it does |
 | --- | --- |
-| `free-tokens serve [--port 8787] [--refresh]` | Run the local proxy |
+| `free-tokens` / `free-tokens serve [--port 8787] [--refresh]` | Run the local proxy (default command; auto-refreshes a missing/stale catalog) |
 | `free-tokens keys add <provider> <key> [--label]` | Store a key |
 | `free-tokens keys import-env` | Import `*_API_KEY` env vars |
 | `free-tokens keys list` / `remove <id>` / `test <id>` | Manage keys |
@@ -60,6 +61,7 @@ or just let the configured default (`freetokens/<model>`) apply.
 | `free-tokens providers` | Registry + signup URLs |
 | `free-tokens setup [--agent opencode] [--url ...] [--model <id>] [--dry-run]` | Write client config |
 | `free-tokens doctor` | Check keys, catalog, opencode wiring |
+| `free-tokens tui [--model <id>]` | Interactive chat TUI over the in-process router (`/models`, `/model`, `/new`, `/undo`) |
 
 ## HTTP API
 

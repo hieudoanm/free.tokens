@@ -156,7 +156,7 @@ pub const REGISTRY: &[ProviderDef] = &[
         "https://gen.pollinations.ai/v1",
         "POLLINATIONS_API_KEY",
         "https://pollinations.ai/",
-        "Seed tier works without a key; keyed tiers lift rate limits.",
+        "Free OpenAI-compatible tier; key from pollinations.ai (seed tier now requires one).",
     ),
     def(
         ProviderId::Llmtr,

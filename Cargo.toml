@@ -11,7 +11,11 @@ repository = "https://github.com/hieudoanm/free.tokens"
 
 [workspace.dependencies]
 anyhow = "1"
+ansi-to-tui = "9"
 axum = "0.8"
+crossterm = "0.29"
+ratatui = "0.30"
+termimad = "0.35"
 bytes = "1"
 clap = { version = "4", features = ["derive", "env"] }
 dirs = "6"

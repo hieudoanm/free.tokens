@@ -1,4 +1,5 @@
 mod cli;
+mod tui;
 
 use clap::Parser;
 use free_tokens_core::{catalog::Catalog, keys::Store, paths, router::Router, server};
@@ -17,7 +18,7 @@ use tracing_subscriber::EnvFilter;
 )]
 struct Cli {
     #[command(subcommand)]
-    command: Commands,
+    command: Option<Commands>,
 }
 
 #[derive(clap::Subcommand)]
@@ -35,6 +36,8 @@ enum Commands {
     Setup(cli::SetupArgs),
     /// Check local setup: keys, catalog, opencode wiring.
     Doctor,
+    /// Interactive chat TUI over the local router.
+    Tui(cli::TuiArgs),
 }
 
 #[tokio::main]
@@ -44,13 +47,17 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let cli = Cli::parse();
-    match cli.command {
+    match cli
+        .command
+        .unwrap_or(Commands::Serve(cli::ServeArgs::default()))
+    {
         Commands::Serve(args) => cli::serve(args).await,
         Commands::Keys(args) => cli::keys(args).await,
         Commands::Models(args) => cli::models(args).await,
         Commands::Providers => cli::providers(),
         Commands::Setup(args) => cli::setup(args).await,
         Commands::Doctor => cli::doctor().await,
+        Commands::Tui(args) => cli::tui(args).await,
     }
 }
 

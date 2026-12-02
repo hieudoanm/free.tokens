@@ -24,6 +24,16 @@ pub struct ServeArgs {
     pub refresh: bool,
 }
 
+impl Default for ServeArgs {
+    fn default() -> Self {
+        Self {
+            host: DEFAULT_HOST.to_string(),
+            port: DEFAULT_PORT,
+            refresh: false,
+        }
+    }
+}
+
 #[derive(Args)]
 pub struct KeysArgs {
     #[command(subcommand)]
@@ -60,6 +70,13 @@ pub struct ModelsArgs {
 }
 
 #[derive(Args)]
+pub struct TuiArgs {
+    /// Model id to start with (catalog default when omitted).
+    #[arg(long)]
+    pub model: Option<String>,
+}
+
+#[derive(Args)]
 pub struct SetupArgs {
     /// Which agent to configure (only opencode for now).
     #[arg(long, default_value = "opencode")]
@@ -86,10 +103,14 @@ pub async fn serve(args: ServeArgs) -> Result<()> {
     } else {
         let catalog = state.catalog.clone();
         let loaded = catalog.load_cache().await;
-        tracing::info!(
-            "catalog cache {}",
-            if loaded { "loaded" } else { "empty/stale" }
-        );
+        if loaded {
+            tracing::info!("catalog cache loaded");
+        } else {
+            // First run (or stale cache): fetch the catalog so the proxy is
+            // usable immediately — keyless providers need no credentials.
+            tracing::info!("catalog cache empty/stale — refreshing");
+            refresh_catalog(&state).await;
+        }
     }
 
     let app = free_tokens_core::server::build_router(state);
@@ -398,6 +419,33 @@ fn clear_stale_options(path: &Path) -> Result<()> {
     }
     std::fs::write(path, serde_json::to_string_pretty(&v)? + "\n")?;
     Ok(())
+}
+
+/// Interactive chat TUI over the in-process router.
+pub async fn tui(args: TuiArgs) -> Result<()> {
+    paths::ensure_data_dir()?;
+    let state = crate::shared_state().await?;
+
+    let catalog = state.catalog.clone();
+    if !catalog.load_cache().await {
+        let store = state.store.read().await;
+        let n = catalog.refresh(&store).await;
+        eprintln!("catalog: {n} model(s)");
+    }
+    let models = catalog.models().await;
+    if models.is_empty() {
+        bail!("catalog is empty — add a provider key (`free-tokens keys add`) first");
+    }
+
+    let model = match &args.model {
+        Some(m) if models.iter().any(|e| &e.id == m) => m.clone(),
+        Some(m) => bail!("model '{m}' not in catalog — pick one from `free-tokens models`"),
+        None => pick_default_model(&models)
+            .or_else(|| models.first().map(|m| m.id.clone()))
+            .expect("non-empty catalog"),
+    };
+
+    crate::tui::app::run(state, model)
 }
 
 pub async fn doctor() -> Result<()> {
