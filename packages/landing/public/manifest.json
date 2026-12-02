@@ -1,0 +1,31 @@
+{
+  "id": "/",
+  "name": "free.tokens — free LLM tokens, proxied locally",
+  "short_name": "free.tokens",
+  "description": "A local OpenAI-compatible proxy that aggregates free-tier LLM providers behind one endpoint.",
+  "lang": "en-US",
+  "dir": "ltr",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui", "browser"],
+  "orientation": "any",
+  "background_color": "#0a0f0b",
+  "theme_color": "#15803d",
+  "categories": ["developer tools", "utilities"],
+  "prefer_related_applications": false,
+  "icons": [
+    {
+      "src": "/logo.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "/logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

@@ -8,5 +8,22 @@
     "name": "hieudoanm",
     "email": "hieu.doan.professional@gmail.com",
     "url": "https://hieudoanm.github.io"
+  },
+  "packageManager": "pnpm@12.25.1",
+  "engines": {
+    "node": "26.14.0"
+  },
+  "scripts": {
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "lint": "turbo run lint",
+    "test": "turbo run test --concurrency=1",
+    "typecheck": "turbo run typecheck",
+    "format": "turbo run format"
+  },
+  "devDependencies": {
+    "prettier": "3.10.1",
+    "prettier-plugin-tailwindcss": "0.8.1",
+    "turbo": "2.11.13"
   }
 }

@@ -1,0 +1,7 @@
+/* TEAM */
+hieudoan: https://github.com/hieudoanm
+
+/* SITE */
+Last update: 2026-01-01
+Site: https://hieudoanm.github.io/free.tokens/
+Language: English

@@ -13,7 +13,10 @@ web UI yet.
   `server.rs` (axum `/v1/models`, `/v1/chat/completions`, `/health`),
   `opencode.rs` (opencode.json + auth.json generation), `paths.rs` (XDG dirs)
 - `crates/free-tokens-cli/` — `free-tokens` binary (clap): `serve`, `keys`,
-  `models`, `providers`, `setup`, `doctor`
+  `models`, `providers`, `setup` (alias `opencode`), `doctor`
+- `packages/landing/` — Next.js 16 static-export site → GitHub Pages
+  (`https://hieudoanm.github.io/free.tokens/`, basePath `/free.tokens`);
+  pnpm 12 + Node 26 + Turborepo workspace (see `pnpm-workspace.yaml`)
 
 ## Commands
 
@@ -24,6 +27,8 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all -- --check
 make serve        # proxy on :8787
 make setup        # write opencode config
+
+pnpm install && pnpm build   # turbo build → packages/landing/out/
 ```
 
 ## Conventions

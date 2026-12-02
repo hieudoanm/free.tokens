@@ -17,9 +17,11 @@ providers for free.
   `/models`, cached for 15 minutes.
 - **Failover routing** — a request tries each credentialed provider that
   serves the model; 429/5xx benched in memory, 4xx skipped.
-- **OpenCode integration** — `free-tokens setup` writes the provider entry
-  to `~/.config/opencode/opencode.json` and the credential to
-  `~/.local/share/opencode/auth.json`.
+- **OpenCode integration** — `free-tokens setup` (alias `opencode`) writes
+  the provider entry to `~/.config/opencode/opencode.json` and the credential
+  to `~/.local/share/opencode/auth.json`.
+- **Landing page** — `packages/landing/` is a static Next.js site deployed
+  to GitHub Pages; build it with `pnpm build` from the repo root.
 
 ## Quickstart
 

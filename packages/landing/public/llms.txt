@@ -1,0 +1,18 @@
+# free.tokens
+
+> A local OpenAI-compatible proxy that aggregates the free tiers of a dozen
+> LLM providers (Google AI Studio, Groq, Cerebras, NVIDIA, Mistral,
+> OpenRouter, Hugging Face and more) behind one endpoint on localhost,
+> with automatic failover and one-command opencode setup.
+
+## Pages
+
+- [Home](/): Project overview and feature highlights.
+- [Downloads](/downloads): CLI binaries for macOS, Linux and Windows.
+
+## Facts
+
+- Written in Rust; single `free-tokens` binary.
+- OpenAI-compatible `POST /v1/chat/completions` and `GET /v1/models`.
+- Provider keys stored locally in `~/.local/share/free-tokens/keys.json`.
+- `free-tokens setup` configures opencode automatically.

@@ -6,3 +6,9 @@ Cargo.lock.bak
 
 # Local state (never commit keys or caches)
 *.local.json
+
+node_modules/
+
+# Turbo / build cache
+.turbo/
+*.tsbuildinfo
