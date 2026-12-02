@@ -1,7 +1,7 @@
 # AGENTS.md — crates/free-tokens-cli (`free-tokens`)
 
 The `free-tokens` binary (clap): `serve`, `keys`, `models`, `providers`,
-`setup` (alias `opencode`), `doctor`, `tui` (ratatui chat client over the
+`setup` (alias `opencode`), `doctor`, `usage`, `quota`, `tui` (ratatui chat client over the
 in-process router — `src/tui/`). Thin CLI layer over `free-tokens-core`.
 
 ## Commands

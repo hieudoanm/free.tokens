@@ -36,6 +36,10 @@ enum Commands {
     Setup(cli::SetupArgs),
     /// Check local setup: keys, catalog, opencode wiring.
     Doctor,
+    /// Show token usage totals (today / month / all time, per provider).
+    Usage(cli::UsageArgs),
+    /// Manage per-provider token caps shown next to usage.
+    Quota(cli::QuotaArgs),
     /// Interactive chat TUI over the local router.
     Tui(cli::TuiArgs),
 }
@@ -57,6 +61,8 @@ async fn main() -> anyhow::Result<()> {
         Commands::Providers => cli::providers(),
         Commands::Setup(args) => cli::setup(args).await,
         Commands::Doctor => cli::doctor().await,
+        Commands::Usage(args) => cli::usage(args),
+        Commands::Quota(args) => cli::quota(args),
         Commands::Tui(args) => cli::tui(args).await,
     }
 }

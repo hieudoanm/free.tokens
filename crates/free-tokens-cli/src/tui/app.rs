@@ -40,6 +40,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("/model", "Switch model (/model N or /model <id>)"),
     ("/new", "Clear conversation"),
     ("/undo", "Remove last exchange"),
+    ("/usage", "Token usage totals"),
     ("/exit", "Quit"),
 ];
 
@@ -50,6 +51,7 @@ const HELP: &str = "Slash commands:\n\
 - /model ID - Switch by model id or unique substring\n\
 - /new      - Clear conversation\n\
 - /undo     - Remove last exchange\n\
+- /usage    - Token usage totals\n\
 - /exit     - Quit";
 
 pub fn run(state: AppState, model: String) -> Result<()> {
@@ -192,6 +194,11 @@ impl App {
                 } else if self.log.len() == 1 {
                     self.log.clear();
                 }
+            }
+            "/usage" => {
+                let s = free_tokens_core::usage::summary();
+                self.log
+                    .push(Role::Assistant, free_tokens_core::usage::format_summary(&s));
             }
             "/exit" => return true,
             other => self

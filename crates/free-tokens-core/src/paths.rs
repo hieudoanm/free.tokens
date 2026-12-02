@@ -24,6 +24,18 @@ pub fn catalog_cache_path() -> PathBuf {
     data_dir().join("catalog-cache.json")
 }
 
+pub fn usage_ledger_path() -> PathBuf {
+    data_dir().join("usage.jsonl")
+}
+
+pub fn quotas_path() -> PathBuf {
+    config_dir().join("quotas.json")
+}
+
+pub fn ensure_config_dir() -> std::io::Result<()> {
+    std::fs::create_dir_all(config_dir())
+}
+
 pub fn ensure_data_dir() -> std::io::Result<()> {
     std::fs::create_dir_all(data_dir())
 }

@@ -29,6 +29,8 @@ pub fn build_router(state: AppState) -> AxumRouter {
     AxumRouter::new()
         .route("/v1/models", get(list_models))
         .route("/v1/chat/completions", post(chat_completions))
+        .route("/v1/usage", get(usage_json))
+        .route("/usage", get(usage_dashboard))
         .route("/health", get(health))
         .with_state(state)
 }
@@ -58,6 +60,18 @@ fn map_router_error(err: RouterError) -> Response {
             ErrorResponse::new(format!("all upstream attempts failed: {msg}")),
         ),
     }
+}
+
+async fn usage_json() -> Json<crate::usage::UsageSummary> {
+    Json(crate::usage::summary())
+}
+
+async fn usage_dashboard() -> Response {
+    (
+        [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+        include_str!("dashboard.html"),
+    )
+        .into_response()
 }
 
 async fn list_models(State(state): State<AppState>) -> Response {

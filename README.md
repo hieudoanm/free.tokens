@@ -25,6 +25,13 @@ providers for free.
 
 ## Quickstart
 
+Install the `free-tokens` binary first:
+
+```bash
+./scripts/install.sh         # prebuilt release → ~/.local/bin
+./scripts/install-local.sh   # or build + install from this checkout
+```
+
 One command to build, start, verify, and wire up opencode:
 
 ```bash
@@ -51,29 +58,35 @@ or just let the configured default (`freetokens/<model>`) apply.
 
 ## Commands
 
-| Command | What it does |
-| --- | --- |
-| `free-tokens` / `free-tokens serve [--port 8787] [--refresh]` | Run the local proxy (default command; auto-refreshes a missing/stale catalog) |
-| `free-tokens keys add <provider> <key> [--label]` | Store a key |
-| `free-tokens keys import-env` | Import `*_API_KEY` env vars |
-| `free-tokens keys list` / `remove <id>` / `test <id>` | Manage keys |
-| `free-tokens models [--refresh] [--provider <id>]` | List catalog |
-| `free-tokens providers` | Registry + signup URLs |
-| `free-tokens setup [--agent opencode] [--url ...] [--model <id>] [--dry-run]` | Write client config |
-| `free-tokens doctor` | Check keys, catalog, opencode wiring |
-| `free-tokens tui [--model <id>]` | Interactive chat TUI over the in-process router (`/models`, `/model`, `/new`, `/undo`) |
+| Command                                                                                               | What it does                                                                                     |
+| ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `free-tokens` / `free-tokens serve [--port 8787] [--refresh]`                                         | Run the local proxy (default command; auto-refreshes a missing/stale catalog)                    |
+| `free-tokens keys add <provider> <key> [--label]`                                                     | Store a key                                                                                      |
+| `free-tokens keys import-env`                                                                         | Import `*_API_KEY` env vars                                                                      |
+| `free-tokens keys list` / `remove <id>` / `test <id>`                                                 | Manage keys                                                                                      |
+| `free-tokens models [--refresh] [--provider <id>]`                                                    | List catalog                                                                                     |
+| `free-tokens providers`                                                                               | Registry + signup URLs                                                                           |
+| `free-tokens setup [--agent opencode] [--url ...] [--model <id>] [--dry-run]`                         | Write client config                                                                              |
+| `free-tokens doctor`                                                                                  | Check keys, catalog, opencode wiring                                                             |
+| `free-tokens usage [--json] [--provider <id>]`                                                        | Token usage totals (today / month / all time, per provider + model)                              |
+| `free-tokens quota list` / `set <provider> --daily-tokens N --monthly-tokens N` / `remove <provider>` | Per-provider token caps shown next to usage                                                      |
+| `free-tokens tui [--model <id>]`                                                                      | Interactive chat TUI over the in-process router (`/models`, `/model`, `/new`, `/undo`, `/usage`) |
 
 ## HTTP API
 
 - `GET /v1/models` — aggregated model list (OpenAI shape + `providers` map)
 - `POST /v1/chat/completions` — OpenAI chat completions, streaming (`stream:
-  true` → SSE passthrough) and non-streaming, with provider failover
+true` → SSE passthrough) and non-streaming, with provider failover
+- `GET /v1/usage` — usage summary JSON (totals, per-provider caps/remaining, top models, recent requests)
+- `GET /usage` — HTML usage dashboard (same data, auto-refreshing)
 - `GET /health`
 
 ## Configuration
 
 - Key store: `~/.local/share/free-tokens/keys.json` (0600)
 - Catalog cache: `~/.local/share/free-tokens/catalog-cache.json` (15 min TTL)
+- Usage ledger: `~/.local/share/free-tokens/usage.jsonl` (one JSON line per served request)
+- Quotas: `~/.config/free-tokens/quotas.json` (`quota set` writes it)
 - Env vars: each provider's `env_key` (+ aliases like `OPEN_ROUTER_API_KEY`,
   `GOOGLE_API_KEY`) is read live — no import needed
 - XDG dirs respected (`XDG_CONFIG_HOME`, `XDG_DATA_HOME`)

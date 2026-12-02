@@ -6,7 +6,7 @@ registry of OpenAI-compatible providers), `keys.rs` (JSON key store, 0600),
 (failover across credentials, in-memory benches), `server.rs` (axum
 `/v1/models`, `/v1/chat/completions`, `/health`), `opencode.rs` (opencode.json
 
-- auth.json generation), `paths.rs` (XDG dirs), `types.rs`.
+- auth.json generation), `paths.rs` (XDG dirs), `types.rs`, `usage.rs` (JSONL ledger + quotas), `dashboard.html`.
 
 ## Commands
 

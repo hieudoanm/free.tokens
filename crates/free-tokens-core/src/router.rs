@@ -158,6 +158,7 @@ impl Router {
             match self.attempt(def, cred, upstream_model, req).await {
                 Ok(reply) => {
                     self.unbench(cred);
+                    self.record_usage(def, cred, upstream_model, req, &reply);
                     return Ok(reply);
                 }
                 Err(AttemptError::Fatal(status, body)) => {
@@ -181,6 +182,32 @@ impl Router {
             }
         }
         Err(RouterError::AllFailed(last_err))
+    }
+
+    /// Append the served request to the local usage ledger. Token counts come
+    /// from the JSON body; streams record the request with unknown usage
+    /// (providers only emit it when `stream_options.include_usage` is set).
+    fn record_usage(
+        &self,
+        def: &ProviderDef,
+        cred: &Credential,
+        upstream_model: &str,
+        req: &ChatCompletionRequest,
+        reply: &UpstreamReply,
+    ) {
+        let (status, body) = match reply {
+            UpstreamReply::Json { status, body } => (*status, Some(body)),
+            UpstreamReply::Stream { status, .. } => (*status, None),
+        };
+        crate::usage::record(crate::usage::record_for(
+            def.id.as_str(),
+            &req.model,
+            upstream_model,
+            cred.label.as_deref(),
+            req.stream.unwrap_or(false),
+            status,
+            body,
+        ));
     }
 
     async fn attempt(

@@ -4,6 +4,7 @@ use free_tokens_core::{
     keys::{KeyStoreError, Store},
     opencode, paths, providers,
     types::ModelEntry,
+    usage,
 };
 use serde_json::{Value, json};
 use std::path::Path;
@@ -70,6 +71,38 @@ pub struct ModelsArgs {
 }
 
 #[derive(Args)]
+pub struct UsageArgs {
+    /// Emit the full summary as JSON.
+    #[arg(long)]
+    pub json: bool,
+    /// Only show one provider's breakdown.
+    #[arg(long)]
+    pub provider: Option<String>,
+}
+
+#[derive(Args)]
+pub struct QuotaArgs {
+    #[command(subcommand)]
+    pub command: QuotaCommand,
+}
+
+#[derive(Subcommand)]
+pub enum QuotaCommand {
+    /// List configured per-provider token caps.
+    List,
+    /// Set caps: `free-tokens quota set groq --daily-tokens 100000 --monthly-tokens 1000000`
+    Set {
+        provider: String,
+        #[arg(long)]
+        daily_tokens: Option<u64>,
+        #[arg(long)]
+        monthly_tokens: Option<u64>,
+    },
+    /// Remove a provider's caps.
+    Remove { provider: String },
+}
+
+#[derive(Args)]
 pub struct TuiArgs {
     /// Model id to start with (catalog default when omitted).
     #[arg(long)]
@@ -116,7 +149,7 @@ pub async fn serve(args: ServeArgs) -> Result<()> {
     let app = free_tokens_core::server::build_router(state);
     let listener = tokio::net::TcpListener::bind((args.host.as_str(), args.port)).await?;
     tracing::info!(
-        "free.tokens listening on http://{}:{}/v1",
+        "free.tokens listening on http://{}:{}/v1 (usage dashboard: /usage)",
         args.host,
         args.port
     );
@@ -264,6 +297,99 @@ pub async fn models(args: ModelsArgs) -> Result<()> {
         );
     }
     println!("\n{} model(s)", models.len());
+    Ok(())
+}
+
+pub fn usage(args: UsageArgs) -> Result<()> {
+    paths::ensure_data_dir()?;
+    let summary = usage::summary();
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&summary)?);
+        return Ok(());
+    }
+    if let Some(pid) = &args.provider {
+        let pid = providers::ProviderId::parse(pid)
+            .with_context(|| format!("unknown provider '{pid}'"))?
+            .as_str()
+            .to_string();
+        let mut filtered = summary.clone();
+        filtered.providers.retain(|p| p.provider == pid);
+        if filtered.providers.is_empty() {
+            println!("no usage recorded for '{pid}'");
+            return Ok(());
+        }
+        print!("{}", usage::format_summary(&filtered));
+        return Ok(());
+    }
+    print!("{}", usage::format_summary(&summary));
+    Ok(())
+}
+
+pub fn quota(args: QuotaArgs) -> Result<()> {
+    paths::ensure_config_dir()?;
+    let mut quotas = usage::load_quotas();
+    match args.command {
+        QuotaCommand::List => {
+            if quotas.is_empty() {
+                println!(
+                    "no quotas set — `free-tokens quota set <provider> --daily-tokens N --monthly-tokens N`"
+                );
+                return Ok(());
+            }
+            let summary = usage::summary();
+            for (pid, q) in &quotas {
+                let p = summary.providers.iter().find(|p| &p.provider == pid);
+                println!("{pid}:");
+                if let Some(c) = q.daily_tokens {
+                    let used = p.map(|p| p.daily_tokens_used).unwrap_or(0);
+                    println!(
+                        "  daily:   {used} / {c} used ({} left)",
+                        c.saturating_sub(used)
+                    );
+                }
+                if let Some(c) = q.monthly_tokens {
+                    let used = p.map(|p| p.monthly_tokens_used).unwrap_or(0);
+                    println!(
+                        "  monthly: {used} / {c} used ({} left)",
+                        c.saturating_sub(used)
+                    );
+                }
+            }
+        }
+        QuotaCommand::Set {
+            provider,
+            daily_tokens,
+            monthly_tokens,
+        } => {
+            if daily_tokens.is_none() && monthly_tokens.is_none() {
+                bail!("pass --daily-tokens and/or --monthly-tokens");
+            }
+            let pid = providers::ProviderId::parse(&provider)
+                .with_context(|| format!("unknown provider '{provider}'"))?
+                .as_str()
+                .to_string();
+            let entry = quotas.entry(pid.clone()).or_default();
+            if let Some(d) = daily_tokens {
+                entry.daily_tokens = Some(d);
+            }
+            if let Some(m) = monthly_tokens {
+                entry.monthly_tokens = Some(m);
+            }
+            usage::save_quotas(&quotas)?;
+            println!("quota set for {pid}");
+        }
+        QuotaCommand::Remove { provider } => {
+            let pid = providers::ProviderId::parse(&provider)
+                .with_context(|| format!("unknown provider '{provider}'"))?
+                .as_str()
+                .to_string();
+            if quotas.remove(&pid).is_none() {
+                bail!("no quota set for '{pid}'");
+            }
+            usage::save_quotas(&quotas)?;
+            println!("quota removed for {pid}");
+        }
+    }
     Ok(())
 }
 
@@ -539,6 +665,24 @@ pub async fn doctor() -> Result<()> {
         "opencode auth",
         auth_ok,
         format!("{}", opencode::auth_path().display()),
+    );
+
+    let ledger_path = paths::usage_ledger_path();
+    let ledger_n = usage::load().len();
+    check(
+        "usage ledger",
+        true,
+        format!("{ledger_n} record(s) at {}", ledger_path.display()),
+    );
+    let quotas = usage::load_quotas();
+    check(
+        "usage quotas",
+        true,
+        if quotas.is_empty() {
+            "none — `free-tokens quota set <provider> --daily-tokens N`".into()
+        } else {
+            format!("{} provider cap(s)", quotas.len())
+        },
     );
 
     // Probe the local server if it happens to be running.

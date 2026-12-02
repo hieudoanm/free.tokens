@@ -10,8 +10,10 @@ web UI yet.
   OpenAI-compatible providers), `keys.rs` (JSON key store, 0600),
   `catalog.rs` (union of upstream `/models`, 15-min disk cache),
   `router.rs` (failover across credentials, in-memory benches),
-  `server.rs` (axum `/v1/models`, `/v1/chat/completions`, `/health`),
-  `opencode.rs` (opencode.json + auth.json generation), `paths.rs` (XDG dirs)
+  `server.rs` (axum `/v1/models`, `/v1/chat/completions`, `/v1/usage`,
+  `/usage` dashboard, `/health`), `opencode.rs` (opencode.json + auth.json
+  generation), `paths.rs` (XDG dirs), `usage.rs` (JSONL usage ledger +
+  per-provider quotas + summaries), `dashboard.html` (embedded dashboard)
 - `crates/free-tokens-cli/` — `free-tokens` binary (clap): `serve`, `keys`,
   `models`, `providers`, `setup` (alias `opencode`), `doctor`, `tui`
   (ratatui chat client over the in-process router — `src/tui/`)
