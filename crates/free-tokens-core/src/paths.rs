@@ -39,3 +39,25 @@ pub fn ensure_config_dir() -> std::io::Result<()> {
 pub fn ensure_data_dir() -> std::io::Result<()> {
     std::fs::create_dir_all(data_dir())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paths_have_expected_shape() {
+        assert!(keys_path().ends_with("free-tokens/keys.json"));
+        assert!(catalog_cache_path().ends_with("free-tokens/catalog-cache.json"));
+        assert!(usage_ledger_path().ends_with("free-tokens/usage.jsonl"));
+        assert!(quotas_path().ends_with("free-tokens/quotas.json"));
+    }
+
+    #[test]
+    fn ensure_dirs_creates_them() {
+        // Idempotent — calling twice must succeed.
+        ensure_config_dir().unwrap();
+        ensure_data_dir().unwrap();
+        assert!(config_dir().is_dir());
+        assert!(data_dir().is_dir());
+    }
+}

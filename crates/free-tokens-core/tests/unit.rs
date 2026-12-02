@@ -119,14 +119,24 @@ fn merge_config_ignores_non_object_fragment() {
 }
 
 #[test]
-fn provider_ids_serialize_as_kebab_case() {
+fn provider_ids_serialize_as_canonical_str_ids() {
+    // Serde ids now match as_str() — e.g. ReArt is "reka", not "re-art".
     assert_eq!(
         serde_json::to_string(&ProviderId::OllamaCloud).unwrap(),
         "\"ollama-cloud\""
+    );
+    assert_eq!(
+        serde_json::to_string(&ProviderId::ReArt).unwrap(),
+        "\"reka\""
     );
     assert_eq!(
         ProviderId::parse("ollama-cloud"),
         Some(ProviderId::OllamaCloud)
     );
     assert_eq!(ProviderId::parse("bogus"), None);
+    // Legacy kebab-case names still deserialize (keys.json compat).
+    assert_eq!(
+        serde_json::from_str::<ProviderId>("\"re-art\"").unwrap(),
+        ProviderId::ReArt
+    );
 }

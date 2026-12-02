@@ -410,3 +410,271 @@ impl TuiApp for App {
         Some(Duration::from_millis(80))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tui::AppEvent;
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use free_tokens_core::catalog::Catalog;
+    use free_tokens_core::keys::Store;
+    use free_tokens_core::router::Router;
+    use free_tokens_core::server::AppState;
+    use tokio::sync::RwLock;
+
+    fn test_app() -> App {
+        let dir = std::env::temp_dir().join(format!("ft-tui-{}", std::process::id()));
+        let store = Store::load_from(&dir.join("keys.json")).unwrap();
+        let catalog = Arc::new(Catalog::new());
+        App {
+            log: ChatLog::new(),
+            input: ChatInput::new(),
+            messages: Vec::new(),
+            model: "test-model".into(),
+            models: Vec::new(),
+            loading: false,
+            tokens: 0,
+            rx: None,
+            waiting_prefix: false,
+            spinner_start: Instant::now(),
+            state: AppState {
+                catalog: catalog.clone(),
+                router: Arc::new(Router::new(catalog)),
+                store: Arc::new(RwLock::new(store)),
+            },
+        }
+    }
+
+    fn key_ev(code: KeyCode) -> AppEvent {
+        AppEvent::Key(KeyEvent::new(code, KeyModifiers::NONE))
+    }
+
+    fn model_entry(id: &str, providers: &[&str]) -> ModelEntry {
+        ModelEntry {
+            id: id.into(),
+            owned_by: None,
+            context_length: None,
+            providers: providers
+                .iter()
+                .map(|p| {
+                    (
+                        p.to_string(),
+                        free_tokens_core::types::ProviderModelInfo {
+                            key_label: None,
+                            upstream_model: None,
+                        },
+                    )
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn content_text_handles_string_and_parts() {
+        assert_eq!(content_text(Some(&Value::String("plain".into()))), "plain");
+        let parts = serde_json::json!([
+            {"type": "text", "text": "first"},
+            {"type": "image"},
+            {"type": "text", "text": "second"}
+        ]);
+        assert_eq!(content_text(Some(&parts)), "first\nsecond");
+        assert_eq!(content_text(None), "");
+        assert_eq!(content_text(Some(&Value::Null)), "");
+    }
+
+    #[test]
+    fn user_message_shape() {
+        let m = user_message("hello");
+        assert_eq!(m.role, "user");
+        assert_eq!(m.content, Some(Value::String("hello".into())));
+    }
+
+    #[test]
+    fn slash_help_and_unknown() {
+        let mut app = test_app();
+        assert!(!app.handle_slash("/help"));
+        assert_eq!(app.log.len(), 1);
+        let flat = &app.log.msgs[0].content;
+        assert!(flat.contains("/models"));
+
+        assert!(!app.handle_slash("/bogus"));
+        assert!(app.log.msgs[1].content.contains("Unknown command"));
+    }
+
+    #[test]
+    fn slash_exit_returns_true() {
+        let mut app = test_app();
+        assert!(app.handle_slash("/exit"));
+    }
+
+    #[test]
+    fn slash_model_without_args_shows_usage() {
+        let mut app = test_app();
+        app.handle_slash("/model");
+        assert!(app.log.msgs[0].content.contains("Usage: /model"));
+    }
+
+    #[test]
+    fn model_arg_numeric_and_name_matching() {
+        let mut app = test_app();
+        app.models = vec![
+            model_entry("alpha-model", &["groq"]),
+            model_entry("beta-flash", &["google"]),
+        ];
+        // Numeric selection.
+        app.handle_model_arg("2");
+        assert_eq!(app.model, "beta-flash");
+        assert!(app.messages.is_empty());
+
+        // Out-of-range number.
+        app.handle_model_arg("9");
+        assert!(app.log.msgs.last().unwrap().content.contains("No model #9"));
+
+        // Exact id match (case-insensitive).
+        app.handle_model_arg("ALPHA-MODEL");
+        assert_eq!(app.model, "alpha-model");
+
+        // Unique substring.
+        app.handle_model_arg("flash");
+        assert_eq!(app.model, "beta-flash");
+
+        // No match.
+        app.handle_model_arg("zzz");
+        assert!(
+            app.log
+                .msgs
+                .last()
+                .unwrap()
+                .content
+                .contains("No model matching")
+        );
+    }
+
+    #[test]
+    fn switch_model_same_and_different() {
+        let mut app = test_app();
+        app.model = "m1".into();
+        app.switch_model("m1".into());
+        assert!(app.log.msgs[0].content.contains("Already using"));
+
+        app.messages.push(user_message("old"));
+        app.switch_model("m2".into());
+        assert_eq!(app.model, "m2");
+        assert!(app.messages.is_empty());
+        assert!(app.log.msgs[1].content.contains("Switched to"));
+    }
+
+    #[test]
+    fn report_models_empty_and_populated() {
+        let mut app = test_app();
+        app.report_models(vec![]);
+        assert!(app.log.msgs[0].content.contains("Catalog is empty"));
+
+        app.report_models(vec![
+            model_entry("m1", &["groq"]),
+            model_entry("m2", &["google", "groq"]),
+        ]);
+        let text = &app.log.msgs[1].content;
+        assert!(text.contains("Catalog models"));
+        assert!(text.contains("m1"));
+        assert!(text.contains("Total: 2 models"));
+    }
+
+    #[test]
+    fn handle_chat_result_success_and_errors() {
+        let mut app = test_app();
+        // Error string.
+        app.handle_chat_result(Err("boom".into()));
+        assert_eq!(app.log.msgs[0].role, Role::Error);
+        assert!(!app.loading);
+
+        // Successful reply with usage + message.
+        let resp = serde_json::json!({
+            "usage": {"total_tokens": 42},
+            "choices": [{"message": {"role": "assistant", "content": "hi there"}}]
+        });
+        app.handle_chat_result(Ok(resp));
+        assert_eq!(app.tokens, 42);
+        assert_eq!(app.messages.len(), 1);
+        assert_eq!(app.messages[0].role, "assistant");
+        assert!(app.log.msgs[1].content.contains("hi there"));
+    }
+
+    #[test]
+    fn handle_chat_result_malformed_responses() {
+        let mut app = test_app();
+        // No choices.
+        app.handle_chat_result(Ok(serde_json::json!({"usage": {}})));
+        assert!(app.log.msgs[0].content.contains("no choices"));
+
+        // Choices but no message.
+        app.handle_chat_result(Ok(serde_json::json!({"choices": [{}]})));
+        assert!(app.log.msgs[1].content.contains("no choices"));
+
+        // Message fails ChatMessage deserialization (role missing).
+        app.handle_chat_result(Ok(serde_json::json!({
+            "choices": [{"message": {"content": "x"}}]
+        })));
+        assert!(app.log.msgs[2].content.contains("unparseable"));
+    }
+
+    #[tokio::test]
+    async fn handle_key_esc_and_ctrl_c_quit() {
+        let mut app = test_app();
+        assert!(app.handle(key_ev(KeyCode::Esc)));
+
+        let mut app = test_app();
+        let ctrl_c = AppEvent::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
+        assert!(app.handle(ctrl_c));
+    }
+
+    #[tokio::test]
+    async fn handle_key_ctrl_x_prefix_quit() {
+        let mut app = test_app();
+        let ctrl_x = AppEvent::Key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+        assert!(!app.handle(ctrl_x));
+        assert!(app.waiting_prefix);
+        // 'q' after the prefix quits.
+        assert!(app.handle(key_ev(KeyCode::Char('q'))));
+    }
+
+    #[tokio::test]
+    async fn handle_key_slash_command_does_not_send() {
+        let mut app = test_app();
+        // Type "/help" then Enter — routed to handle_slash, no API call.
+        for c in "/help".chars() {
+            assert!(!app.handle(key_ev(KeyCode::Char(c))));
+        }
+        assert!(!app.handle(key_ev(KeyCode::Enter)));
+        assert!(app.rx.is_none());
+        assert!(!app.loading);
+        assert!(app.log.msgs[0].content.contains("/models"));
+    }
+
+    #[tokio::test]
+    async fn tick_drains_rx_channel() {
+        let mut app = test_app();
+        // Simulate a pending chat result.
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(crate::tui::app::AsyncMsg::Chat(Err("late".into())))
+            .unwrap();
+        app.rx = Some(rx);
+        app.loading = true;
+        assert!(!app.handle(AppEvent::Tick));
+        assert!(!app.loading);
+        assert!(app.log.msgs[0].content.contains("late"));
+        assert!(app.rx.is_none());
+    }
+
+    #[tokio::test]
+    async fn tick_disconnected_channel_clears_loading() {
+        let mut app = test_app();
+        let (tx, rx) = std::sync::mpsc::channel::<AsyncMsg>();
+        drop(tx);
+        app.rx = Some(rx);
+        app.loading = true;
+        assert!(!app.handle(AppEvent::Tick));
+        assert!(!app.loading);
+        assert!(app.rx.is_none());
+    }
+}

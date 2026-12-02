@@ -706,3 +706,133 @@ pub async fn doctor() -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    fn entry(id: &str, providers: &[&str]) -> ModelEntry {
+        ModelEntry {
+            id: id.into(),
+            owned_by: None,
+            context_length: None,
+            providers: providers
+                .iter()
+                .map(|p| {
+                    (
+                        p.to_string(),
+                        free_tokens_core::types::ProviderModelInfo {
+                            key_label: None,
+                            upstream_model: None,
+                        },
+                    )
+                })
+                .collect::<BTreeMap<_, _>>(),
+        }
+    }
+
+    #[test]
+    fn provider_rank_orders_known_providers() {
+        assert!(provider_rank("google") < provider_rank("groq"));
+        assert!(provider_rank("groq") < provider_rank("openrouter"));
+        assert!(provider_rank("openrouter") < provider_rank("pollinations"));
+        assert_eq!(provider_rank("unknown-provider"), 14);
+    }
+
+    #[test]
+    fn pick_default_prefers_best_provider_and_flash() {
+        let models = vec![
+            entry("gemini-image", &["google"]),
+            entry("gemini-2.5-flash", &["google"]),
+            entry("llama", &["groq"]),
+        ];
+        // google ranks best; "flash" in the id wins over alphabetical first.
+        assert_eq!(
+            pick_default_model(&models).as_deref(),
+            Some("gemini-2.5-flash")
+        );
+    }
+
+    #[test]
+    fn pick_default_falls_back_to_first_of_best_tier() {
+        let models = vec![entry("zzz-model", &["groq"]), entry("aaa-model", &["groq"])];
+        // No "flash" in id -> first catalog entry of the best tier wins.
+        assert_eq!(pick_default_model(&models).as_deref(), Some("zzz-model"));
+        assert_eq!(pick_default_model(&[]), None);
+    }
+
+    #[test]
+    fn read_json_missing_and_malformed() {
+        let dir = std::env::temp_dir().join(format!("ft-cli-{}", std::process::id()));
+        let missing = dir.join("nope.json");
+        assert_eq!(read_json(&missing).unwrap(), json!({}));
+
+        let bad = dir.join("bad.json");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&bad, "{oops").unwrap();
+        // Malformed JSON degrades to an empty object, not an error.
+        assert_eq!(read_json(&bad).unwrap(), json!({}));
+
+        let good = dir.join("good.json");
+        std::fs::write(&good, r#"{"a":1}"#).unwrap();
+        assert_eq!(read_json(&good).unwrap()["a"], json!(1));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn write_json_merge_preserves_existing_keys() {
+        let dir = std::env::temp_dir().join(format!("ft-cli-w-{}", std::process::id()));
+        let path = dir.join("nested/opencode.json");
+        std::fs::create_dir_all(dir.join("nested")).unwrap();
+        std::fs::write(&path, r#"{"model":"old/model","provider":{"other":{}}}"#).unwrap();
+
+        let fragment = json!({
+            "model": "freetokens/m1",
+            "provider": {"freetokens": {"options": {"baseURL": "http://x/v1"}}}
+        });
+        write_json_merge(&path, &fragment).unwrap();
+
+        let merged: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        // Top-level model is replaced by the fragment; the other provider
+        // survives the deep merge.
+        assert_eq!(merged["model"], json!("freetokens/m1"));
+        assert!(merged["provider"]["other"].is_object());
+        assert_eq!(
+            merged["provider"]["freetokens"]["options"]["baseURL"],
+            json!("http://x/v1")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn clear_stale_options_removes_key_and_baseurl() {
+        let dir = std::env::temp_dir().join(format!("ft-cli-s-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("opencode.json");
+        std::fs::write(
+            &path,
+            r#"{"provider":{"freetokens":{"options":{"apiKey":"stale","baseURL":"http://old","keep":true}}}}"#,
+        )
+        .unwrap();
+
+        clear_stale_options(&path).unwrap();
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let opts = &v["provider"]["freetokens"]["options"];
+        assert!(opts.get("apiKey").is_none());
+        assert!(opts.get("baseURL").is_none());
+        // Unrelated options are preserved.
+        assert_eq!(opts["keep"], json!(true));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn clear_stale_options_errors_on_invalid_json() {
+        let dir = std::env::temp_dir().join(format!("ft-cli-bad-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("opencode.jsonc");
+        std::fs::write(&path, "// comment\n{").unwrap();
+        assert!(clear_stale_options(&path).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

@@ -122,3 +122,75 @@ fn event_loop<A: TuiApp>(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+
+    fn ev(code: KeyCode) -> KeyEvent {
+        KeyEvent::new(code, KeyModifiers::NONE)
+    }
+
+    #[test]
+    fn key_name_special_keys() {
+        for (code, want) in [
+            (KeyCode::Enter, "enter"),
+            (KeyCode::Up, "up"),
+            (KeyCode::Down, "down"),
+            (KeyCode::Left, "left"),
+            (KeyCode::Right, "right"),
+            (KeyCode::Backspace, "backspace"),
+            (KeyCode::Delete, "delete"),
+            (KeyCode::Home, "home"),
+            (KeyCode::End, "end"),
+            (KeyCode::Esc, "esc"),
+        ] {
+            assert_eq!(key_name(&ev(code)).as_deref(), Some(want));
+        }
+    }
+
+    #[test]
+    fn key_name_ctrl_combos() {
+        let ctrl = KeyModifiers::CONTROL;
+        assert_eq!(
+            key_name(&KeyEvent::new(KeyCode::Char('c'), ctrl)).as_deref(),
+            Some("ctrl+c")
+        );
+        assert_eq!(
+            key_name(&KeyEvent::new(KeyCode::Char('x'), ctrl)).as_deref(),
+            Some("ctrl+x")
+        );
+        assert_eq!(
+            key_name(&KeyEvent::new(KeyCode::Char('d'), ctrl)).as_deref(),
+            Some("ctrl+d")
+        );
+    }
+
+    #[test]
+    fn key_name_plain_char_and_rejections() {
+        assert_eq!(key_name(&ev(KeyCode::Char('a'))).as_deref(), Some("a"));
+        // Alt-modified chars are not plain keys.
+        assert_eq!(
+            key_name(&KeyEvent::new(KeyCode::Char('a'), KeyModifiers::ALT)),
+            None
+        );
+        // Function keys have no name.
+        assert_eq!(key_name(&ev(KeyCode::F(5))), None);
+        // Release events produce nothing.
+        let mut rel = ev(KeyCode::Enter);
+        rel.kind = KeyEventKind::Release;
+        assert_eq!(key_name(&rel), None);
+    }
+
+    #[test]
+    fn char_key_only_unmodified_chars() {
+        assert_eq!(char_key(&ev(KeyCode::Char('z'))), Some('z'));
+        assert_eq!(
+            char_key(&KeyEvent::new(KeyCode::Char('z'), KeyModifiers::CONTROL)),
+            None
+        );
+        assert_eq!(char_key(&ev(KeyCode::Enter)), None);
+        assert_eq!(char_key(&ev(KeyCode::Backspace)), None);
+    }
+}

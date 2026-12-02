@@ -17,14 +17,19 @@ pub enum ProviderId {
     Cerebras,
     Nvidia,
     Mistral,
+    // Serde names match as_str(); aliases keep keys.json files written by
+    // older versions (plain kebab-case variant names) loadable.
+    #[serde(rename = "openrouter", alias = "open-router")]
     OpenRouter,
     Pollinations,
     Llmtr,
+    #[serde(rename = "huggingface", alias = "hugging-face")]
     HuggingFace,
     Zhipu,
     Siliconflow,
     Routeway,
     OllamaCloud,
+    #[serde(rename = "reka", alias = "re-art")]
     ReArt,
 }
 
@@ -249,29 +254,28 @@ mod tests {
     }
 
     #[test]
-    fn serde_uses_kebab_case_variant_names() {
-        // NB: serde names come from the variant name, which diverges from
-        // as_str() for OpenRouter ("open-router" vs "openrouter"), ReArt
-        // ("re-art" vs "reka"), and HuggingFace ("hugging-face" vs
-        // "huggingface"). Both forms round-trip through their own path;
-        // keys.json stores the serde form.
-        assert_eq!(
-            serde_json::to_string(&ProviderId::OllamaCloud).unwrap(),
-            "\"ollama-cloud\""
-        );
-        assert_eq!(
-            serde_json::to_string(&ProviderId::ReArt).unwrap(),
-            "\"re-art\""
-        );
-        assert_eq!(
-            serde_json::from_str::<ProviderId>("\"ollama-cloud\"").unwrap(),
-            ProviderId::OllamaCloud
-        );
-        // Every serde name must deserialize back to the same variant.
+    fn serde_names_match_as_str() {
+        // Serde ids are the canonical as_str() ids used by the catalog,
+        // router bench keys, and usage records.
         for def in all() {
             let s = serde_json::to_string(&def.id).unwrap();
+            assert_eq!(s, format!("\"{}\"", def.id.as_str()));
             let back: ProviderId = serde_json::from_str(&s).unwrap();
             assert_eq!(back, def.id);
+        }
+    }
+
+    #[test]
+    fn serde_aliases_accept_legacy_kebab_names() {
+        // keys.json files written before the rename used plain kebab-case
+        // variant names — they must still load.
+        for (legacy, id) in [
+            ("open-router", ProviderId::OpenRouter),
+            ("hugging-face", ProviderId::HuggingFace),
+            ("re-art", ProviderId::ReArt),
+        ] {
+            let parsed: ProviderId = serde_json::from_str(&format!("\"{legacy}\"")).unwrap();
+            assert_eq!(parsed, id);
         }
     }
 

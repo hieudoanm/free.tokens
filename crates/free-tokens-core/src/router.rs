@@ -283,6 +283,7 @@ impl Router {
     }
 }
 
+#[derive(Debug)]
 enum AttemptError {
     /// Caller should move to the next candidate without benching.
     Fatal(u16, String),
@@ -366,5 +367,251 @@ mod tests {
         assert!(router.is_benched(&cred));
         router.unbench(&cred);
         assert!(!router.is_benched(&cred));
+    }
+
+    // ---- HTTP-level tests against a local stub upstream ----
+
+    use axum::{Json, Router as AxumRouter, routing::post};
+    use std::sync::Arc as StdArc;
+
+    fn test_def(base_url: &'static str) -> ProviderDef {
+        ProviderDef {
+            id: ProviderId::Groq,
+            name: "Stub",
+            base_url,
+            env_key: "STUB_KEY",
+            env_aliases: &[],
+            signup_url: "https://example.com",
+            notes: "test",
+            extra_headers: &[],
+            timeout: Duration::from_secs(5),
+        }
+    }
+
+    fn chat_req(stream: bool) -> ChatCompletionRequest {
+        ChatCompletionRequest {
+            model: "local-model".into(),
+            messages: vec![crate::types::ChatMessage {
+                role: "user".into(),
+                content: Some(Value::String("hi".into())),
+                name: None,
+                tool_calls: None,
+                tool_call_id: None,
+                extra: Default::default(),
+            }],
+            stream: Some(stream),
+            extra: Default::default(),
+        }
+    }
+
+    async fn spawn_stub(status: u16, body: serde_json::Value) -> &'static str {
+        let app = AxumRouter::new().route(
+            "/chat/completions",
+            post(move || async move {
+                (
+                    axum::http::StatusCode::from_u16(status).unwrap(),
+                    Json(body.clone()),
+                )
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        // Leak so ProviderDef.base_url can be &'static.
+        Box::leak(format!("http://{addr}").into_boxed_str())
+    }
+
+    #[tokio::test]
+    async fn attempt_returns_json_on_success() {
+        let url = spawn_stub(200, serde_json::json!({"choices": []})).await;
+        let router = Router::new(StdArc::new(crate::catalog::Catalog::new()));
+        let cred = Credential {
+            provider: ProviderId::Groq,
+            key: "k".into(),
+            label: None,
+            store_id: None,
+        };
+        let reply = router
+            .attempt(&test_def(url), &cred, "upstream-m", &chat_req(false))
+            .await
+            .unwrap();
+        match reply {
+            UpstreamReply::Json { status, body } => {
+                assert_eq!(status, 200);
+                assert!(body.get("choices").is_some());
+            }
+            _ => panic!("expected json reply"),
+        }
+    }
+
+    #[tokio::test]
+    async fn attempt_maps_error_statuses() {
+        for (status, expect_retryable) in [(500u16, true), (429, true), (401, false), (400, false)]
+        {
+            let url = spawn_stub(status, serde_json::json!({"error": "x"})).await;
+            let router = Router::new(StdArc::new(crate::catalog::Catalog::new()));
+            let cred = Credential {
+                provider: ProviderId::Groq,
+                key: "k".into(),
+                label: None,
+                store_id: None,
+            };
+            let err = match router
+                .attempt(&test_def(url), &cred, "m", &chat_req(false))
+                .await
+            {
+                Err(e) => e,
+                Ok(_) => panic!("status {status}: expected error"),
+            };
+            match (&err, expect_retryable) {
+                (AttemptError::Retryable(s, _), true) => assert_eq!(*s, status),
+                (AttemptError::Fatal(s, _), false) => assert_eq!(*s, status),
+                other => panic!("status {status}: unexpected {other:?}"),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn attempt_stream_returns_stream_reply() {
+        // SSE body as a plain string response.
+        let app = AxumRouter::new().route(
+            "/chat/completions",
+            post(|| async {
+                (
+                    [(axum::http::header::CONTENT_TYPE, "text/event-stream")],
+                    "data: {}\n\ndata: [DONE]\n\n",
+                )
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let url: &'static str = Box::leak(format!("http://{addr}").into_boxed_str());
+
+        let router = Router::new(StdArc::new(crate::catalog::Catalog::new()));
+        let cred = Credential {
+            provider: ProviderId::Groq,
+            key: String::new(), // keyless -> no auth header
+            label: Some("keyless".into()),
+            store_id: None,
+        };
+        let reply = router
+            .attempt(&test_def(url), &cred, "m", &chat_req(true))
+            .await
+            .unwrap();
+        match reply {
+            UpstreamReply::Stream {
+                status,
+                content_type,
+                ..
+            } => {
+                assert_eq!(status, 200);
+                assert!(content_type.contains("event-stream"));
+            }
+            _ => panic!("expected stream reply"),
+        }
+    }
+
+    #[tokio::test]
+    async fn attempt_rewrites_model_id_in_body() {
+        // Stub echoes the received model id back.
+        let app = AxumRouter::new().route(
+            "/chat/completions",
+            post(|Json(v): Json<Value>| async move { Json(v) }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let url: &'static str = Box::leak(format!("http://{addr}").into_boxed_str());
+
+        let router = Router::new(StdArc::new(crate::catalog::Catalog::new()));
+        let cred = Credential {
+            provider: ProviderId::Groq,
+            key: "k".into(),
+            label: None,
+            store_id: None,
+        };
+        let reply = router
+            .attempt(&test_def(url), &cred, "upstream-name", &chat_req(false))
+            .await
+            .unwrap();
+        match reply {
+            UpstreamReply::Json { body, .. } => {
+                assert_eq!(body["model"], Value::from("upstream-name"));
+                // Messages pass through untouched.
+                assert_eq!(body["messages"][0]["role"], Value::from("user"));
+            }
+            _ => panic!("expected json reply"),
+        }
+    }
+
+    #[tokio::test]
+    async fn candidates_skip_benched_and_include_keyless() {
+        let cat = StdArc::new(crate::catalog::Catalog::new());
+        // Catalog knows "m" is served by groq and pollinations (keyless).
+        {
+            let mut inner = cat.inner.write().await;
+            *inner = vec![crate::types::ModelEntry {
+                id: "m".into(),
+                owned_by: None,
+                context_length: None,
+                providers: [
+                    ("groq".to_string(), "groq-m".to_string()),
+                    ("pollinations".to_string(), "poll-m".to_string()),
+                ]
+                .into_iter()
+                .map(|(pid, up)| {
+                    (
+                        pid,
+                        crate::types::ProviderModelInfo {
+                            key_label: None,
+                            upstream_model: Some(up),
+                        },
+                    )
+                })
+                .collect(),
+            }];
+        }
+        let router = Router::new(cat);
+
+        // Store has one groq key.
+        let dir = std::env::temp_dir().join(format!("ft-router-{}", std::process::id()));
+        let mut store = Store::load_from(&dir.join("keys.json")).unwrap();
+        store.add(ProviderId::Groq, "gsk-x", None);
+
+        let cands = router.candidates(&store, "m").await;
+        // groq cred + keyless pollinations candidate.
+        assert_eq!(cands.len(), 2);
+        assert!(
+            cands
+                .iter()
+                .any(|(_, c, _)| c.provider == ProviderId::Pollinations)
+        );
+
+        // Bench the groq credential -> only the keyless candidate remains.
+        let groq_cred = cands
+            .iter()
+            .find(|(_, c, _)| c.provider == ProviderId::Groq)
+            .map(|(_, c, _)| c.clone())
+            .unwrap();
+        router.bench(&groq_cred, Duration::from_secs(60), "test");
+        let cands = router.candidates(&store, "m").await;
+        assert_eq!(cands.len(), 1);
+        assert_eq!(cands[0].1.provider, ProviderId::Pollinations);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn chat_completions_unknown_model_errors() {
+        let cat = StdArc::new(crate::catalog::Catalog::new());
+        let router = Router::new(cat);
+        let dir = std::env::temp_dir().join(format!("ft-router-e-{}", std::process::id()));
+        let store = Store::load_from(&dir.join("keys.json")).unwrap();
+        let err = match router.chat_completions(&store, &chat_req(false)).await {
+            Err(e) => e,
+            Ok(_) => panic!("expected error"),
+        };
+        assert!(matches!(err, RouterError::ModelNotFound(_)));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

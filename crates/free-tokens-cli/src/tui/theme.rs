@@ -44,3 +44,27 @@ pub fn chat_bg() -> Style {
 pub fn input_border() -> Style {
     Style::default().fg(ansi(39))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn styles_have_expected_colors() {
+        assert_eq!(warning().fg, Some(Color::Indexed(220)));
+        assert_eq!(dim().fg, Some(Color::Indexed(240)));
+        assert_eq!(footer().fg, Some(Color::Indexed(243)));
+        assert_eq!(label_user().fg, Some(Color::Indexed(99)));
+        assert_eq!(label_assistant().fg, Some(Color::Indexed(42)));
+        assert_eq!(label_error().fg, Some(Color::Indexed(196)));
+        assert_eq!(chat_bg().bg, Some(Color::Indexed(233)));
+        assert_eq!(input_border().fg, Some(Color::Indexed(39)));
+    }
+
+    #[test]
+    fn role_labels_are_bold() {
+        assert!(label_user().add_modifier.contains(Modifier::BOLD));
+        assert!(label_assistant().add_modifier.contains(Modifier::BOLD));
+        assert!(label_error().add_modifier.contains(Modifier::BOLD));
+    }
+}

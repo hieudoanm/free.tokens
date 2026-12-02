@@ -23,7 +23,7 @@ struct CacheFile {
 pub struct Catalog {
     http: reqwest::Client,
     cache_path: std::path::PathBuf,
-    inner: RwLock<Vec<ModelEntry>>,
+    pub(crate) inner: RwLock<Vec<ModelEntry>>,
 }
 
 /// A credential the router can use: either a stored key or an env-provided
@@ -337,6 +337,73 @@ mod tests {
         assert_eq!(ours[0].key, "gsk-store");
         assert_eq!(ours[0].label.as_deref(), Some("my-label"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn fetch_provider_models_parses_ids_and_context() {
+        // Stub /models endpoint returning OpenAI-shaped data plus a
+        // top_provider/context_length fallback.
+        let app = axum::Router::new().route(
+            "/models",
+            axum::routing::get(|| async {
+                axum::Json(serde_json::json!({
+                    "data": [
+                        {"id": "m1", "context_length": 8192},
+                        {"id": "m2", "top_provider": {"context_length": 4096}},
+                        {"id": 42},
+                        {"no_id": true}
+                    ]
+                }))
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let url: &'static str = Box::leak(format!("http://{addr}").into_boxed_str());
+
+        let def = ProviderDef {
+            id: ProviderId::Groq,
+            name: "Stub",
+            base_url: url,
+            env_key: "STUB",
+            env_aliases: &[],
+            signup_url: "https://example.com",
+            notes: "t",
+            extra_headers: &[],
+            timeout: Duration::from_secs(5),
+        };
+        let cat = Catalog::new();
+        let models = cat.fetch_provider_models(&def, None).await.unwrap();
+        assert_eq!(models.len(), 2);
+        assert_eq!(models[0], ("m1".to_string(), Some(8192)));
+        assert_eq!(models[1], ("m2".to_string(), Some(4096)));
+    }
+
+    #[tokio::test]
+    async fn fetch_provider_models_errors_on_http_failure() {
+        let app = axum::Router::new().route(
+            "/models",
+            axum::routing::get(|| async { axum::http::StatusCode::UNAUTHORIZED }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let url: &'static str = Box::leak(format!("http://{addr}").into_boxed_str());
+
+        let def = ProviderDef {
+            id: ProviderId::Groq,
+            name: "Stub",
+            base_url: url,
+            env_key: "STUB",
+            env_aliases: &[],
+            signup_url: "https://example.com",
+            notes: "t",
+            extra_headers: &[],
+            timeout: Duration::from_secs(5),
+        };
+        let cat = Catalog::new();
+        let err = cat.fetch_provider_models(&def, None).await.unwrap_err();
+        assert!(err.contains("401"));
     }
 
     #[test]

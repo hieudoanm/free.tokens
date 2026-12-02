@@ -126,3 +126,146 @@ async fn chat_completions(
         Err(e) => map_router_error(e),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::catalog::Catalog;
+    use crate::keys::Store;
+    use axum::body::Body;
+    use axum::http::Request;
+    use tower::ServiceExt;
+
+    async fn test_app() -> AxumRouter {
+        let dir = std::env::temp_dir().join(format!("ft-server-{}", std::process::id()));
+        let store = Store::load_from(&dir.join("keys.json")).unwrap();
+        let catalog = std::sync::Arc::new(Catalog::new());
+        build_router(AppState {
+            catalog: catalog.clone(),
+            router: Arc::new(Router::new(catalog)),
+            store: Arc::new(RwLock::new(store)),
+        })
+    }
+
+    async fn body_string(res: Response) -> String {
+        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        String::from_utf8_lossy(&bytes).to_string()
+    }
+
+    #[tokio::test]
+    async fn health_returns_ok() {
+        let res = test_app()
+            .await
+            .oneshot(
+                Request::builder()
+                    .uri("/health")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(body_string(res).await, "ok");
+    }
+
+    #[tokio::test]
+    async fn models_returns_empty_list() {
+        let res = test_app()
+            .await
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/models")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_string(res).await;
+        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["object"], "list");
+        assert_eq!(v["data"], serde_json::json!([]));
+    }
+
+    #[tokio::test]
+    async fn usage_dashboard_serves_html() {
+        let res = test_app()
+            .await
+            .oneshot(
+                Request::builder()
+                    .uri("/usage")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(
+            res.headers().get(header::CONTENT_TYPE).unwrap(),
+            "text/html; charset=utf-8"
+        );
+    }
+
+    #[tokio::test]
+    async fn usage_json_returns_summary() {
+        let res = test_app()
+            .await
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/usage")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_string(res).await;
+        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert!(v.get("totals").is_some());
+    }
+
+    #[tokio::test]
+    async fn chat_rejects_malformed_json() {
+        let res = test_app()
+            .await
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/chat/completions")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from("{not json"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+        let body = body_string(res).await;
+        assert!(body.contains("invalid_request_error"));
+    }
+
+    #[tokio::test]
+    async fn chat_unknown_model_is_404() {
+        let payload = serde_json::json!({
+            "model": "no-such-model",
+            "messages": [{"role": "user", "content": "hi"}]
+        });
+        let res = test_app()
+            .await
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/chat/completions")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(payload.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        // Empty catalog -> model not found.
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+        let body = body_string(res).await;
+        assert!(body.contains("model_not_found"));
+    }
+}

@@ -10,7 +10,7 @@ use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, Borders, Paragraph, Scrollbar, ScrollbarState};
 use std::time::Duration;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Role {
     User,
     Assistant,
@@ -387,4 +387,195 @@ pub fn render_message(_role: Role, content: &str, width: usize) -> Text<'static>
 
 pub fn spinner_frame(elapsed: Duration) -> usize {
     (elapsed.as_millis() / 80) as usize
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+
+    fn key(code: KeyCode) -> KeyEvent {
+        KeyEvent::new(code, KeyModifiers::NONE)
+    }
+
+    fn key_mod(code: KeyCode, mods: KeyModifiers) -> KeyEvent {
+        KeyEvent::new(code, mods)
+    }
+
+    #[test]
+    fn role_labels() {
+        assert_eq!(Role::User.label(), "You");
+        assert_eq!(Role::Assistant.label(), "free.tokens");
+        assert_eq!(Role::Error.label(), "Error");
+    }
+
+    #[test]
+    fn chat_log_push_clear_truncate() {
+        let mut log = ChatLog::new();
+        assert_eq!(log.len(), 0);
+        log.push(Role::User, "hi");
+        log.push(Role::Assistant, "hello");
+        assert_eq!(log.len(), 2);
+        assert_eq!(log.scroll, 0);
+
+        log.scroll = 5;
+        log.push(Role::Error, "boom");
+        // push resets scroll to the latest position.
+        assert_eq!(log.scroll, 0);
+
+        log.truncate(1);
+        assert_eq!(log.len(), 1);
+        log.clear();
+        assert_eq!(log.len(), 0);
+    }
+
+    #[test]
+    fn chat_log_lines_render_with_loading_spinner() {
+        let mut log = ChatLog::new();
+        log.push(Role::User, "hello");
+        let text = log.lines(80, true, "⠋");
+        let flat: String = text
+            .lines
+            .iter()
+            .flat_map(|l| l.spans.iter().map(|s| s.content.as_ref()))
+            .collect();
+        assert!(flat.contains("You"));
+        assert!(flat.contains("hello"));
+        assert!(flat.contains("thinking"));
+    }
+
+    #[test]
+    fn chat_input_typing_and_submit() {
+        let mut input = ChatInput::new();
+        assert!(input.handle_key(&key(KeyCode::Char('h'))).is_none());
+        assert!(input.handle_key(&key(KeyCode::Char('i'))).is_none());
+        assert_eq!(input.text, "hi");
+        assert_eq!(input.cursor, 2);
+        // Enter submits and resets.
+        assert_eq!(input.handle_key(&key(KeyCode::Enter)), Some("hi".into()));
+        assert_eq!(input.text, "");
+        // Empty submit returns None.
+        assert_eq!(input.handle_key(&key(KeyCode::Enter)), None);
+    }
+
+    #[test]
+    fn chat_input_backspace_delete_arrows() {
+        let mut input = ChatInput::new();
+        for c in ['a', 'b', 'c'] {
+            input.handle_key(&key(KeyCode::Char(c)));
+        }
+        // cursor at end; move left twice, delete 'b'.
+        input.handle_key(&key(KeyCode::Left));
+        input.handle_key(&key(KeyCode::Left));
+        assert_eq!(input.cursor, 1);
+        input.handle_key(&key(KeyCode::Delete));
+        assert_eq!(input.text, "ac");
+        // Backspace removes 'a' — cursor already past it? cursor is at 1,
+        // char_left(1) = 0, removes 'a'.
+        input.handle_key(&key(KeyCode::Backspace));
+        assert_eq!(input.text, "c");
+        // Home/End.
+        input.handle_key(&key(KeyCode::Home));
+        assert_eq!(input.cursor, 0);
+        input.handle_key(&key(KeyCode::End));
+        assert_eq!(input.cursor, 1);
+    }
+
+    #[test]
+    fn chat_input_ignores_modified_keys() {
+        let mut input = ChatInput::new();
+        // Ctrl/Alt modified chars must not insert text.
+        input.handle_key(&key_mod(KeyCode::Char('a'), KeyModifiers::CONTROL));
+        assert_eq!(input.text, "");
+    }
+
+    #[test]
+    fn chat_input_starts_with_slash() {
+        let mut input = ChatInput::new();
+        assert!(!input.starts_with_slash());
+        input.text = "  /model".into();
+        assert!(input.starts_with_slash());
+        input.text = "hello".into();
+        assert!(!input.starts_with_slash());
+    }
+
+    #[test]
+    fn chat_input_view_clips_around_cursor() {
+        let mut input = ChatInput::new();
+        input.text = "abcdefghijklmnopqrstuvwxyz".into();
+        input.cursor = input.text.len();
+        let view = input.view(10);
+        // Window ends at the cursor; the ▏ marker sits at the end.
+        assert!(view.ends_with('▏'));
+        assert!(view.contains("qrstuvwxyz"));
+        assert!(!view.contains('a'));
+    }
+
+    #[test]
+    fn scroll_by_clamps() {
+        let mut log = ChatLog::new();
+        scroll_by(&mut log, -5);
+        assert_eq!(log.scroll, 0);
+        scroll_by(&mut log, 10);
+        assert_eq!(log.scroll, 10);
+        scroll_by(&mut log, -3);
+        assert_eq!(log.scroll, 7);
+    }
+
+    #[test]
+    fn handle_mouse_scroll_events() {
+        let mut log = ChatLog::new();
+        use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+        let up = MouseEvent {
+            kind: MouseEventKind::ScrollUp,
+            column: 0,
+            row: 0,
+            modifiers: KeyModifiers::NONE,
+        };
+        assert!(handle_mouse(&mut log, &up));
+        assert_eq!(log.scroll, 3);
+        let click = MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 0,
+            row: 0,
+            modifiers: KeyModifiers::NONE,
+        };
+        assert!(handle_mouse(&mut log, &click));
+        let moved = MouseEvent {
+            kind: MouseEventKind::Moved,
+            column: 0,
+            row: 0,
+            modifiers: KeyModifiers::NONE,
+        };
+        assert!(!handle_mouse(&mut log, &moved));
+    }
+
+    #[test]
+    fn render_message_plain_and_markdown() {
+        let plain = render_message(Role::Assistant, "hello world", 80);
+        let flat: String = plain
+            .lines
+            .iter()
+            .flat_map(|l| l.spans.iter().map(|s| s.content.as_ref()))
+            .collect();
+        assert!(flat.contains("hello world"));
+        // Markdown still renders without panic.
+        let md = render_message(Role::Assistant, "**bold** and `code`", 80);
+        assert!(!md.lines.is_empty());
+    }
+
+    #[test]
+    fn spinner_frame_advances() {
+        assert_eq!(spinner_frame(Duration::from_millis(0)), 0);
+        assert_eq!(spinner_frame(Duration::from_millis(80)), 1);
+        assert_eq!(spinner_frame(Duration::from_millis(799)), 9);
+    }
+
+    #[test]
+    fn key_event_release_is_ignored() {
+        let mut ev = key(KeyCode::Char('a'));
+        ev.kind = KeyEventKind::Release;
+        assert!(crate::tui::key_name(&ev).is_none());
+        assert!(crate::tui::char_key(&ev).is_none());
+    }
 }
