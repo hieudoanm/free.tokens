@@ -565,6 +565,83 @@ mod tests {
     }
 
     #[test]
+    fn draw_chat_renders_all_regions() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+
+        let mut log = ChatLog::new();
+        log.push(Role::User, "hello there");
+        log.push(Role::Assistant, "hi! **bold** reply");
+        let input = ChatInput {
+            text: "/mod".into(),
+            cursor: 4,
+        };
+        let commands: &[(&'static str, &'static str)] = &[("/models", "List models")];
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        terminal
+            .draw(|frame| {
+                let mut view = ChatView {
+                    log: &mut log,
+                    input: &input,
+                    loading: true,
+                    spinner_frame: 3,
+                    token_count: 1234,
+                    model_label: "free.tokens - test".into(),
+                    commands,
+                    extra_lines: Vec::new(),
+                    width: 80,
+                };
+                draw_chat(frame, &mut view);
+            })
+            .unwrap();
+        let buffer = terminal.backend().buffer().clone();
+        let flat: String = buffer.content().iter().map(|c| c.symbol()).collect();
+        // History, command dropdown (slash prefix active), input, status.
+        assert!(flat.contains("hello there"));
+        assert!(flat.contains("/models"));
+        assert!(flat.contains("connected"));
+        assert!(flat.contains("1234 tokens"));
+    }
+
+    #[test]
+    fn draw_chat_without_slash_hides_dropdown() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+
+        let mut log = ChatLog::new();
+        let input = ChatInput {
+            text: "plain".into(),
+            cursor: 5,
+        };
+        let commands: &[(&'static str, &'static str)] = &[("/models", "List models")];
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        terminal
+            .draw(|frame| {
+                let mut view = ChatView {
+                    log: &mut log,
+                    input: &input,
+                    loading: false,
+                    spinner_frame: 0,
+                    token_count: 0,
+                    model_label: "m".into(),
+                    commands,
+                    extra_lines: Vec::new(),
+                    width: 80,
+                };
+                draw_chat(frame, &mut view);
+            })
+            .unwrap();
+        let flat: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        assert!(!flat.contains("List models"));
+    }
+
+    #[test]
     fn spinner_frame_advances() {
         assert_eq!(spinner_frame(Duration::from_millis(0)), 0);
         assert_eq!(spinner_frame(Duration::from_millis(80)), 1);

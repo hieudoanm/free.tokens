@@ -246,6 +246,50 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn chat_no_credentials_is_503() {
+        // Catalog serves "groq-model" via groq, but the store has no keys —
+        // and groq is not keyless -> NoCredentials -> 503.
+        let dir = std::env::temp_dir().join(format!("ft-server-nc-{}", std::process::id()));
+        let store = Store::load_from(&dir.join("keys.json")).unwrap();
+        let catalog = std::sync::Arc::new(Catalog::new());
+        *catalog.inner.write().await = vec![crate::types::ModelEntry {
+            id: "groq-model".into(),
+            owned_by: None,
+            context_length: None,
+            providers: std::collections::BTreeMap::from([(
+                "groq".to_string(),
+                crate::types::ProviderModelInfo {
+                    key_label: None,
+                    upstream_model: Some("upstream".into()),
+                },
+            )]),
+        }];
+        let app = build_router(AppState {
+            catalog: catalog.clone(),
+            router: Arc::new(Router::new(catalog)),
+            store: Arc::new(RwLock::new(store)),
+        });
+
+        let payload = serde_json::json!({
+            "model": "groq-model",
+            "messages": [{"role": "user", "content": "hi"}]
+        });
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/chat/completions")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(payload.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
     async fn chat_unknown_model_is_404() {
         let payload = serde_json::json!({
             "model": "no-such-model",

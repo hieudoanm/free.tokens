@@ -835,4 +835,64 @@ mod tests {
         assert!(clear_stale_options(&path).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn providers_command_lists_registry() {
+        // Print-only — every registry entry must render without error.
+        providers().unwrap();
+    }
+
+    #[test]
+    fn usage_command_renders_summary_and_json() {
+        usage(UsageArgs {
+            json: false,
+            provider: None,
+        })
+        .unwrap();
+        usage(UsageArgs {
+            json: true,
+            provider: None,
+        })
+        .unwrap();
+        // Unknown provider id is an error; known one prints (possibly
+        // "no usage recorded").
+        assert!(
+            usage(UsageArgs {
+                json: false,
+                provider: Some("not-a-provider".into()),
+            })
+            .is_err()
+        );
+        usage(UsageArgs {
+            json: false,
+            provider: Some("groq".into()),
+        })
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn keys_list_and_quota_list_are_read_only() {
+        // List subcommands only read the store/quotas — safe to run.
+        keys(KeysArgs {
+            command: KeysCommand::List,
+        })
+        .await
+        .unwrap();
+        quota(QuotaArgs {
+            command: QuotaCommand::List,
+        })
+        .unwrap();
+        // Unknown provider errors before touching the store.
+        assert!(
+            keys(KeysArgs {
+                command: KeysCommand::Add {
+                    provider: "bogus".into(),
+                    key: "k".into(),
+                    label: None,
+                },
+            })
+            .await
+            .is_err()
+        );
+    }
 }

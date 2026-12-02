@@ -62,15 +62,15 @@ jobs:
       - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@cargo-llvm-cov
 
-      # Interim gate: workspace line coverage is young — 35 keeps CI green
-      # while coverage grows toward the 80% target. Raise as tests are added.
+      # Coverage gate: workspace is at ~81% lines / ~83% functions.
+      # 75 keeps headroom for platform variance while blocking regressions.
       - name: Rust coverage
         run: |
           run_coverage() {
             cargo llvm-cov \
               --workspace --tests \
               --lcov --output-path lcov.info \
-              --fail-under-lines 35
+              --fail-under-lines 75
           }
           # A killed test child can leave a truncated profraw that fails
           # llvm-profdata merge — clean first and retry once on failure.

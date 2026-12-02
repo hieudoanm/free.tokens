@@ -168,3 +168,91 @@ pub fn merge_config(existing: &Value, fragment: &Value) -> Value {
 pub fn auth_fragment() -> Value {
     json!({ PROVIDER_ID: { "type": "api", "key": LOCAL_API_KEY } })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Restore env vars on drop so a failed assert can't leak state into
+    /// other tests running in the same process.
+    struct EnvGuard {
+        saved: Vec<(&'static str, Option<String>)>,
+    }
+
+    impl EnvGuard {
+        fn set(vars: &[(&'static str, &str)]) -> Self {
+            let saved = vars
+                .iter()
+                .map(|(k, _)| (*k, std::env::var(k).ok()))
+                .collect();
+            for (k, v) in vars {
+                std::env::set_var(k, v);
+            }
+            Self { saved }
+        }
+    }
+
+    impl Drop for EnvGuard {
+        fn drop(&mut self) {
+            for (k, v) in &self.saved {
+                match v {
+                    Some(val) => std::env::set_var(k, val),
+                    None => std::env::remove_var(k),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn paths_respect_xdg_and_home() {
+        let dir = std::env::temp_dir().join(format!("ft-oc-{}", std::process::id()));
+        let cfg = dir.join("cfg");
+        let data = dir.join("data");
+        let home = dir.join("home");
+        std::fs::create_dir_all(&home).unwrap();
+
+        let _guard = EnvGuard::set(&[
+            ("XDG_CONFIG_HOME", cfg.to_str().unwrap()),
+            ("XDG_DATA_HOME", data.to_str().unwrap()),
+            ("HOME", home.to_str().unwrap()),
+        ]);
+
+        assert_eq!(config_dir(), cfg.join("opencode"));
+        assert_eq!(data_dir(), data.join("opencode"));
+        assert_eq!(config_path(), cfg.join("opencode/opencode.json"));
+        assert_eq!(auth_path(), data.join("opencode/auth.json"));
+
+        // Six override candidates across config + home locations.
+        let cands = override_candidates();
+        assert_eq!(cands.len(), 6);
+        assert!(cands.iter().any(|p| p.ends_with("opencode/opencode.jsonc")));
+        assert!(cands.iter().any(|p| p.ends_with("opencode.json")));
+        assert!(
+            cands
+                .iter()
+                .any(|p| p.ends_with(".opencode/opencode.jsonc"))
+        );
+
+        // No files yet -> no stale overrides.
+        assert!(stale_overrides().is_empty());
+
+        // A stale apiKey/baseURL in a candidate file is detected; other
+        // options and clean files are ignored.
+        std::fs::write(
+            home.join("opencode.json"),
+            r#"{"provider":{"freetokens":{"options":{"apiKey":"x","baseURL":"http://old"}}}}"#,
+        )
+        .unwrap();
+        std::fs::create_dir_all(cfg.join("opencode")).unwrap();
+        std::fs::write(
+            cfg.join("opencode/config.json"),
+            r#"{"provider":{"freetokens":{"options":{"other":1}}}}"#,
+        )
+        .unwrap();
+        let stale = stale_overrides();
+        assert_eq!(stale.len(), 1);
+        assert!(stale[0].ends_with("opencode.json"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

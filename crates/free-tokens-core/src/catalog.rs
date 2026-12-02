@@ -406,6 +406,39 @@ mod tests {
         assert!(err.contains("401"));
     }
 
+    #[tokio::test]
+    async fn cache_roundtrip_and_stale_rejection() {
+        let dir = std::env::temp_dir().join(format!("ft-cache-{}", std::process::id()));
+        let mut cat = Catalog::new();
+        cat.cache_path = dir.join("catalog-cache.json");
+
+        // No cache file -> load_cache returns false.
+        assert!(!cat.load_cache().await);
+
+        // Save then load -> fresh cache accepted.
+        let models = vec![entry("cached-model", &[("groq", "upstream-id")])];
+        cat.save_cache(&models).unwrap();
+        assert!(cat.load_cache().await);
+        assert_eq!(cat.models().await.len(), 1);
+        assert_eq!(cat.models().await[0].id, "cached-model");
+
+        // Backdate fetched_at beyond the TTL -> rejected.
+        let mut cat2 = Catalog::new();
+        cat2.cache_path = dir.join("catalog-cache.json");
+        let text = std::fs::read_to_string(&cat2.cache_path).unwrap();
+        let mut file: serde_json::Value = serde_json::from_str(&text).unwrap();
+        file["fetched_at"] = serde_json::json!(1); // epoch — definitely stale
+        std::fs::write(&cat2.cache_path, serde_json::to_string(&file).unwrap()).unwrap();
+        assert!(!cat2.load_cache().await);
+        assert!(cat2.models().await.is_empty());
+
+        // Corrupt cache file -> false, not a panic.
+        std::fs::write(&cat2.cache_path, "{broken").unwrap();
+        assert!(!cat2.load_cache().await);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn env_credentials_dedup_env_key_before_aliases() {
         // GOOGLE_GENERATIVE_AI_API_KEY is an alias of GEMINI_API_KEY; when

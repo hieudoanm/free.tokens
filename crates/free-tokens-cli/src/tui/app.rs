@@ -677,4 +677,117 @@ mod tests {
         assert!(!app.loading);
         assert!(app.rx.is_none());
     }
+
+    #[test]
+    fn draw_renders_frame_without_panic() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+
+        let mut app = test_app();
+        app.log.push(Role::User, "draw me");
+        app.tokens = 7;
+        let mut terminal = Terminal::new(TestBackend::new(90, 30)).unwrap();
+        terminal.draw(|f| app.draw(f)).unwrap();
+        let flat: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        assert!(flat.contains("draw me"));
+        assert!(flat.contains("7 tokens"));
+    }
+
+    #[test]
+    fn mouse_scroll_updates_log() {
+        let mut app = test_app();
+        app.log.push(Role::User, "scrollable");
+        let ev = AppEvent::Mouse(crossterm::event::MouseEvent {
+            kind: crossterm::event::MouseEventKind::ScrollUp,
+            column: 0,
+            row: 0,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert!(!app.handle(ev));
+        assert_eq!(app.log.scroll, 3);
+    }
+
+    #[tokio::test]
+    async fn tick_with_no_rx_is_noop() {
+        let mut app = test_app();
+        assert!(!app.handle(AppEvent::Tick));
+        assert!(!app.loading);
+    }
+
+    #[tokio::test]
+    async fn sending_message_routes_through_router() {
+        let mut app = test_app();
+        // Type a plain message and submit — send_to_api spawns the router
+        // call; empty catalog -> ModelNotFound comes back as a chat error.
+        for c in "hi".chars() {
+            app.handle(key_ev(KeyCode::Char(c)));
+        }
+        assert!(!app.handle(key_ev(KeyCode::Enter)));
+        assert!(app.loading);
+        assert!(!app.messages.is_empty());
+
+        // Drain the channel: yield until the spawned task delivers.
+        for _ in 0..200 {
+            tokio::task::yield_now().await;
+            app.handle(AppEvent::Tick);
+            if app.rx.is_none() {
+                break;
+            }
+        }
+        assert!(!app.loading);
+        assert!(app.rx.is_none());
+        let last = app.log.msgs.last().unwrap();
+        assert_eq!(last.role, Role::Error);
+        assert!(last.content.contains("not served"));
+    }
+
+    #[tokio::test]
+    async fn slash_models_fetches_and_reports_catalog() {
+        let mut app = test_app();
+        assert!(!app.handle_slash("/models"));
+        assert!(!app.loading); // fetch_models doesn't set loading
+        for _ in 0..200 {
+            tokio::task::yield_now().await;
+            app.handle(AppEvent::Tick);
+            if app.rx.is_none() {
+                break;
+            }
+        }
+        // Empty catalog -> error message, models list stays empty.
+        assert!(app.models.is_empty());
+        assert!(
+            app.log
+                .msgs
+                .last()
+                .unwrap()
+                .content
+                .contains("Catalog is empty")
+        );
+    }
+
+    #[tokio::test]
+    async fn slash_new_and_undo_manage_history() {
+        let mut app = test_app();
+        app.messages.push(user_message("one"));
+        app.messages.push(user_message("two"));
+        app.log.push(Role::User, "one");
+        app.log.push(Role::Assistant, "reply");
+        app.log.push(Role::User, "two");
+
+        app.handle_slash("/undo");
+        // Truncates messages at the last user message and drops the last
+        // two display entries (one exchange).
+        assert_eq!(app.messages.len(), 1);
+        assert_eq!(app.log.len(), 1);
+
+        app.handle_slash("/new");
+        assert!(app.messages.is_empty());
+        assert_eq!(app.log.len(), 0);
+    }
 }

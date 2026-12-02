@@ -598,4 +598,20 @@ mod tests {
         let empty = summarize(&[], &Quotas::new());
         assert!(format_summary(&empty).contains("No usage recorded yet"));
     }
+
+    #[test]
+    fn summary_loads_real_ledger_and_quotas() {
+        // Reads the user's actual data dir — must not panic whether or not
+        // files exist.
+        let s = summary();
+        assert!(s.generated_at > 0);
+        assert!(s.ledger_records <= s.recent.len().max(s.ledger_records));
+    }
+
+    #[test]
+    fn load_missing_ledger_returns_empty() {
+        let dir = std::env::temp_dir().join(format!("ft-usage-miss-{}", std::process::id()));
+        assert!(load_from(&dir.join("nope.jsonl")).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

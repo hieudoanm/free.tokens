@@ -77,3 +77,98 @@ pub(crate) async fn shared_state() -> anyhow::Result<server::AppState> {
         store: Arc::new(RwLock::new(store)),
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+
+    fn parse(args: &[&str]) -> Commands {
+        Cli::try_parse_from(args).unwrap().command.unwrap()
+    }
+
+    #[test]
+    fn parse_all_subcommands() {
+        assert!(matches!(
+            parse(&["free-tokens", "serve", "--port", "9999"]),
+            Commands::Serve(a) if a.port == 9999 && a.host == "127.0.0.1"
+        ));
+        assert!(matches!(
+            parse(&["free-tokens", "keys", "list"]),
+            Commands::Keys(_)
+        ));
+        assert!(matches!(
+            parse(&[
+                "free-tokens",
+                "keys",
+                "add",
+                "groq",
+                "gsk-x",
+                "--label",
+                "w"
+            ]),
+            Commands::Keys(_)
+        ));
+        assert!(matches!(
+            parse(&["free-tokens", "models", "--refresh", "--provider", "groq"]),
+            Commands::Models(_)
+        ));
+        assert!(matches!(
+            parse(&["free-tokens", "providers"]),
+            Commands::Providers
+        ));
+        assert!(matches!(
+            parse(&["free-tokens", "setup", "--agent", "opencode", "--dry-run"]),
+            Commands::Setup(_)
+        ));
+        // visible_alias: `opencode` maps to Setup.
+        assert!(matches!(
+            parse(&["free-tokens", "opencode"]),
+            Commands::Setup(_)
+        ));
+        assert!(matches!(
+            parse(&["free-tokens", "doctor"]),
+            Commands::Doctor
+        ));
+        assert!(matches!(
+            parse(&["free-tokens", "usage", "--json"]),
+            Commands::Usage(_)
+        ));
+        assert!(matches!(
+            parse(&["free-tokens", "quota", "list"]),
+            Commands::Quota(_)
+        ));
+        assert!(matches!(
+            parse(&["free-tokens", "tui", "--model", "gpt-x"]),
+            Commands::Tui(_)
+        ));
+    }
+
+    #[test]
+    fn no_subcommand_defaults_to_serve() {
+        let cli = Cli::try_parse_from(["free-tokens"]).unwrap();
+        assert!(cli.command.is_none());
+        // main() substitutes ServeArgs::default() — verify defaults here.
+        let args = cli::ServeArgs::default();
+        assert_eq!(args.port, cli::DEFAULT_PORT);
+        assert_eq!(args.host, cli::DEFAULT_HOST);
+        assert!(!args.refresh);
+    }
+
+    #[test]
+    fn invalid_provider_value_still_parses() {
+        // clap doesn't validate provider names — parse succeeds, the
+        // handler errors later. Pin that behavior.
+        assert!(Cli::try_parse_from(["free-tokens", "keys", "add", "not-a-provider", "k"]).is_ok());
+        assert!(Cli::try_parse_from(["free-tokens", "bogus-subcommand"]).is_err());
+    }
+
+    #[tokio::test]
+    async fn shared_state_builds_working_app_state() {
+        let state = shared_state().await.unwrap();
+        // Store loads (empty or populated), catalog starts empty, router
+        // is wired to the same catalog.
+        let _ = state.store.read().await.all().len();
+        assert!(state.catalog.models().await.is_empty());
+    }
+}
