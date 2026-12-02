@@ -255,3 +255,110 @@ fn now_secs() -> u64 {
 
 /// Shared catalog handle used by the server and CLI.
 pub type SharedCatalog = Arc<Catalog>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::ProviderModelInfo;
+    use std::collections::BTreeMap;
+
+    fn entry(id: &str, providers: &[(&str, &str)]) -> ModelEntry {
+        ModelEntry {
+            id: id.into(),
+            owned_by: Some("Test".into()),
+            context_length: Some(4096),
+            providers: providers
+                .iter()
+                .map(|(pid, up)| {
+                    (
+                        pid.to_string(),
+                        ProviderModelInfo {
+                            key_label: None,
+                            upstream_model: Some(up.to_string()),
+                        },
+                    )
+                })
+                .collect::<BTreeMap<_, _>>(),
+        }
+    }
+
+    #[tokio::test]
+    async fn providers_for_maps_upstream_model_ids() {
+        let cat = Catalog::new();
+        *cat.inner.write().await = vec![entry(
+            "shared-model",
+            &[("groq", "llama-3.3-70b"), ("google", "models/shared-model")],
+        )];
+        let providers = cat.providers_for("shared-model").await;
+        assert_eq!(providers.len(), 2);
+        // Deterministic order: BTreeMap sorts provider ids alphabetically.
+        assert_eq!(providers[0].0, ProviderId::Google);
+        assert_eq!(providers[0].1, "models/shared-model");
+        assert_eq!(providers[1].0, ProviderId::Groq);
+        assert_eq!(providers[1].1, "llama-3.3-70b");
+    }
+
+    #[tokio::test]
+    async fn providers_for_unknown_model_is_empty() {
+        let cat = Catalog::new();
+        assert!(cat.providers_for("does-not-exist").await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn providers_for_falls_back_to_catalog_id() {
+        let cat = Catalog::new();
+        // upstream_model absent -> the catalog id is used upstream.
+        *cat.inner.write().await = vec![ModelEntry {
+            id: "m".into(),
+            owned_by: None,
+            context_length: None,
+            providers: BTreeMap::from([(
+                "groq".to_string(),
+                ProviderModelInfo {
+                    key_label: None,
+                    upstream_model: None,
+                },
+            )]),
+        }];
+        let providers = cat.providers_for("m").await;
+        assert_eq!(providers, vec![(ProviderId::Groq, "m".to_string())]);
+    }
+
+    #[test]
+    fn credentials_include_stored_keys() {
+        let dir = std::env::temp_dir().join(format!("ft-cat-{}", std::process::id()));
+        let store = Store::load_from(&dir.join("keys.json")).unwrap();
+        let mut store = store;
+        store.add(ProviderId::Groq, "gsk-store", Some("my-label".into()));
+        let creds = Catalog::credentials(&store);
+        let ours: Vec<_> = creds.iter().filter(|c| c.store_id.is_some()).collect();
+        assert_eq!(ours.len(), 1);
+        assert_eq!(ours[0].provider, ProviderId::Groq);
+        assert_eq!(ours[0].key, "gsk-store");
+        assert_eq!(ours[0].label.as_deref(), Some("my-label"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn env_credentials_dedup_env_key_before_aliases() {
+        // GOOGLE_GENERATIVE_AI_API_KEY is an alias of GEMINI_API_KEY; when
+        // both are set only the primary env_key credential should appear.
+        // Env mutation in tests is racy, so only assert when neither is set
+        // that no google env credential sneaks in — store creds still work.
+        let dir = std::env::temp_dir().join(format!("ft-cat-env-{}", std::process::id()));
+        let mut store = Store::load_from(&dir.join("keys.json")).unwrap();
+        store.add(ProviderId::Google, "gemini-store", None);
+        let creds = Catalog::credentials(&store);
+        let google: Vec<_> = creds
+            .iter()
+            .filter(|c| c.provider == ProviderId::Google)
+            .collect();
+        // At least the stored key; env creds may add more depending on the
+        // ambient environment, but every env cred must be labelled env:*.
+        assert!(google.iter().any(|c| c.store_id.is_some()));
+        for c in google.iter().filter(|c| c.store_id.is_none()) {
+            assert!(c.label.as_deref().unwrap_or("").starts_with("env:"));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

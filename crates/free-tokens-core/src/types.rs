@@ -100,3 +100,77 @@ impl ErrorResponse {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn chat_request_preserves_unknown_fields() {
+        let json = r#"{
+            "model": "gpt-4o-mini",
+            "messages": [{"role": "user", "content": "hi"}],
+            "temperature": 0.7,
+            "response_format": {"type": "json_object"}
+        }"#;
+        let req: ChatCompletionRequest = serde_json::from_str(json).unwrap();
+        assert_eq!(req.model, "gpt-4o-mini");
+        assert_eq!(req.messages.len(), 1);
+        assert_eq!(req.stream, None);
+        // Provider-specific params must survive the round trip untouched.
+        assert_eq!(req.extra["temperature"], json!(0.7));
+        assert_eq!(req.extra["response_format"]["type"], json!("json_object"));
+        let out = serde_json::to_value(&req).unwrap();
+        assert_eq!(out["temperature"], json!(0.7));
+        assert_eq!(out["model"], json!("gpt-4o-mini"));
+    }
+
+    #[test]
+    fn chat_message_roundtrip_with_tool_fields() {
+        let json = r#"{
+            "role": "assistant",
+            "content": null,
+            "tool_calls": [{"id": "call_1", "type": "function"}],
+            "extra_field": true
+        }"#;
+        let msg: ChatMessage = serde_json::from_str(json).unwrap();
+        assert_eq!(msg.role, "assistant");
+        assert!(msg.content.is_none());
+        assert_eq!(msg.tool_calls.as_ref().unwrap().len(), 1);
+        assert_eq!(msg.extra["extra_field"], json!(true));
+        // content: null serializes back as absent (skip_serializing_if).
+        let out = serde_json::to_value(&msg).unwrap();
+        assert!(out.get("content").is_none());
+        assert!(out.get("name").is_none());
+    }
+
+    #[test]
+    fn error_response_shapes() {
+        let e = ErrorResponse::bad_request("bad model");
+        let v = serde_json::to_value(&e).unwrap();
+        assert_eq!(v["error"]["type"], json!("invalid_request_error"));
+        assert_eq!(v["error"]["code"], json!("bad_request"));
+
+        let e = ErrorResponse::model_not_found("nope");
+        let v = serde_json::to_value(&e).unwrap();
+        assert_eq!(v["error"]["code"], json!("model_not_found"));
+        assert!(v["error"]["message"].as_str().unwrap().contains("nope"));
+
+        let e = ErrorResponse::new("boom");
+        let v = serde_json::to_value(&e).unwrap();
+        assert_eq!(v["error"]["type"], json!("server_error"));
+    }
+
+    #[test]
+    fn model_entry_skips_empty_providers() {
+        let m = ModelEntry {
+            id: "m".into(),
+            owned_by: None,
+            context_length: None,
+            providers: BTreeMap::new(),
+        };
+        let v = serde_json::to_value(&m).unwrap();
+        assert_eq!(v, json!({"id": "m"}));
+    }
+}

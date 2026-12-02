@@ -305,6 +305,7 @@ impl AttemptError {
 mod tests {
     use super::*;
     use crate::providers::ProviderId;
+    use std::sync::Arc;
 
     #[test]
     fn bench_key_does_not_leak_secret() {
@@ -317,5 +318,53 @@ mod tests {
         let k = Router::bench_key(&cred);
         assert!(!k.contains("abcdefghijklmnop"));
         assert!(k.contains("groq"));
+    }
+
+    #[test]
+    fn bench_key_distinguishes_short_keys() {
+        let short = Credential {
+            provider: ProviderId::Groq,
+            key: "abc".into(),
+            label: None,
+            store_id: None,
+        };
+        let k = Router::bench_key(&short);
+        // Short keys are fully masked — never echoed even partially.
+        assert!(!k.contains("abc"));
+        assert!(k.contains("***"));
+    }
+
+    #[test]
+    fn attempt_error_classification() {
+        // Auth/client errors move on without benching.
+        for status in [400u16, 401, 403, 404, 422] {
+            assert!(matches!(
+                AttemptError::from_status(status, None, "err".into()),
+                AttemptError::Fatal(s, _) if s == status
+            ));
+        }
+        // Rate limits and server errors bench the credential.
+        for status in [429u16, 500, 502, 503, 599] {
+            assert!(matches!(
+                AttemptError::from_status(status, None, "err".into()),
+                AttemptError::Retryable(s, _) if s == status
+            ));
+        }
+    }
+
+    #[test]
+    fn bench_skips_and_unbench_restores() {
+        let router = Router::new(Arc::new(crate::catalog::Catalog::new()));
+        let cred = Credential {
+            provider: ProviderId::Groq,
+            key: "gsk_benchme".into(),
+            label: None,
+            store_id: None,
+        };
+        assert!(!router.is_benched(&cred));
+        router.bench(&cred, Duration::from_secs(60), "HTTP 429");
+        assert!(router.is_benched(&cred));
+        router.unbench(&cred);
+        assert!(!router.is_benched(&cred));
     }
 }

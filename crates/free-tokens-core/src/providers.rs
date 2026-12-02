@@ -191,7 +191,7 @@ pub const REGISTRY: &[ProviderDef] = &[
         "Free small models (Qwen, GLM); OpenAI-compatible.",
     ),
     ProviderDef {
-        extra_headers: &[("User-Agent", "Mozilla/5.0 free.tokens/0.1")],
+        extra_headers: &[("User-Agent", "Mozilla/5.0 free.tokens/0.0.1")],
         ..def(
             ProviderId::Routeway,
             "Routeway",
@@ -228,4 +228,90 @@ pub fn get(id: ProviderId) -> &'static ProviderDef {
 
 pub fn all() -> &'static [ProviderDef] {
     REGISTRY
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_roundtrips_every_registry_id() {
+        for def in all() {
+            assert_eq!(ProviderId::parse(def.id.as_str()), Some(def.id));
+        }
+    }
+
+    #[test]
+    fn parse_rejects_unknown_and_case_mismatch() {
+        assert_eq!(ProviderId::parse("not-a-provider"), None);
+        assert_eq!(ProviderId::parse("GROQ"), None);
+        assert_eq!(ProviderId::parse(""), None);
+    }
+
+    #[test]
+    fn serde_uses_kebab_case_variant_names() {
+        // NB: serde names come from the variant name, which diverges from
+        // as_str() for OpenRouter ("open-router" vs "openrouter"), ReArt
+        // ("re-art" vs "reka"), and HuggingFace ("hugging-face" vs
+        // "huggingface"). Both forms round-trip through their own path;
+        // keys.json stores the serde form.
+        assert_eq!(
+            serde_json::to_string(&ProviderId::OllamaCloud).unwrap(),
+            "\"ollama-cloud\""
+        );
+        assert_eq!(
+            serde_json::to_string(&ProviderId::ReArt).unwrap(),
+            "\"re-art\""
+        );
+        assert_eq!(
+            serde_json::from_str::<ProviderId>("\"ollama-cloud\"").unwrap(),
+            ProviderId::OllamaCloud
+        );
+        // Every serde name must deserialize back to the same variant.
+        for def in all() {
+            let s = serde_json::to_string(&def.id).unwrap();
+            let back: ProviderId = serde_json::from_str(&s).unwrap();
+            assert_eq!(back, def.id);
+        }
+    }
+
+    #[test]
+    fn get_returns_matching_def() {
+        for id in [
+            ProviderId::Google,
+            ProviderId::Groq,
+            ProviderId::Pollinations,
+            ProviderId::ReArt,
+        ] {
+            assert_eq!(get(id).id, id);
+        }
+    }
+
+    #[test]
+    fn registry_entries_have_required_fields() {
+        for def in all() {
+            assert!(!def.name.is_empty());
+            assert!(!def.signup_url.is_empty());
+            assert!(!def.notes.is_empty());
+            assert!(def.timeout.as_secs() > 0);
+            // env_key must not collide with an alias.
+            assert!(!def.env_aliases.contains(&def.env_key));
+        }
+    }
+
+    #[test]
+    fn keyless_and_header_exceptions_are_explicit() {
+        // Only Pollinations serves /models without auth.
+        assert_eq!(
+            crate::catalog::Catalog::keyless_providers(),
+            vec![ProviderId::Pollinations]
+        );
+        // Routeway is the only provider needing a browser UA.
+        let with_ua: Vec<_> = all()
+            .iter()
+            .filter(|d| !d.extra_headers.is_empty())
+            .map(|d| d.id)
+            .collect();
+        assert_eq!(with_ua, vec![ProviderId::Routeway]);
+    }
 }

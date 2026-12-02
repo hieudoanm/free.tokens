@@ -482,4 +482,120 @@ mod tests {
         assert_eq!(loaded["groq"].daily_tokens, Some(500));
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn usage_from_body_extracts_token_counts() {
+        let body = serde_json::json!({
+            "id": "chatcmpl-1",
+            "usage": {
+                "prompt_tokens": 11,
+                "completion_tokens": 22,
+                "total_tokens": 33
+            }
+        });
+        assert_eq!(usage_from_body(&body), (Some(11), Some(22), Some(33)));
+        // Missing usage object -> all None, not a panic.
+        assert_eq!(usage_from_body(&serde_json::json!({})), (None, None, None));
+        // Partial usage -> only present fields.
+        let partial = serde_json::json!({"usage": {"total_tokens": 5}});
+        assert_eq!(usage_from_body(&partial), (None, None, Some(5)));
+    }
+
+    #[test]
+    fn record_for_maps_fields_and_stream_flag() {
+        let body = serde_json::json!({
+            "usage": {"prompt_tokens": 3, "completion_tokens": 4, "total_tokens": 7}
+        });
+        let rec = record_for(
+            "groq",
+            "llama",
+            "llama-3.3-70b",
+            Some("env:GROQ_API_KEY"),
+            true,
+            200,
+            Some(&body),
+        );
+        assert_eq!(rec.provider, "groq");
+        assert_eq!(rec.model, "llama");
+        assert_eq!(rec.upstream_model.as_deref(), Some("llama-3.3-70b"));
+        assert_eq!(rec.key_label.as_deref(), Some("env:GROQ_API_KEY"));
+        assert_eq!(rec.total_tokens, Some(7));
+        assert_eq!(rec.stream, Some(true));
+
+        // Non-stream request -> stream field absent.
+        let rec = record_for("groq", "m", "m", None, false, 500, None);
+        assert_eq!(rec.stream, None);
+        assert_eq!(rec.status, 500);
+        assert!(rec.total_tokens.is_none());
+    }
+
+    #[test]
+    fn civil_from_days_known_dates() {
+        // Unix epoch day 0 -> 1970-01-01.
+        assert_eq!(civil_from_days(0), (1970, 1, 1));
+        // 2024-01-01 is day 19723.
+        assert_eq!(civil_from_days(19_723), (2024, 1, 1));
+        // 2000-02-29 (leap day) is day 11016.
+        assert_eq!(civil_from_days(11_016), (2000, 2, 29));
+        // month_index: Jan 2024 and Feb 2024 differ by exactly one.
+        let jan = month_index(1_704_067_200); // 2024-01-01T00:00:00Z
+        let feb = month_index(1_706_745_600); // 2024-02-01T00:00:00Z
+        assert_eq!(feb - jan, 1);
+        // Same month, different days -> same index.
+        assert_eq!(month_index(1_704_067_200), month_index(1_704_153_600));
+    }
+
+    #[test]
+    fn summarize_sorts_models_and_truncates_recent() {
+        let now = now_unix();
+        let mk = |ts: u64, model: &str, total: u64| UsageRecord {
+            ts,
+            model: model.into(),
+            provider: "p".into(),
+            upstream_model: None,
+            key_label: None,
+            prompt_tokens: None,
+            completion_tokens: None,
+            total_tokens: Some(total),
+            status: 200,
+            stream: None,
+        };
+        let records: Vec<_> = (0..25)
+            .map(|i| mk(now - i, &format!("model-{i:02}"), i))
+            .collect();
+        let s = summarize(&records, &Quotas::new());
+        assert_eq!(s.ledger_records, 25);
+        assert_eq!(s.recent.len(), 20);
+        // Newest first.
+        assert_eq!(s.recent[0].ts, now);
+        // Models sorted by total tokens desc.
+        assert_eq!(s.models.first().unwrap().model, "model-24");
+    }
+
+    #[test]
+    fn format_summary_renders_sections() {
+        let now = now_unix();
+        let records = vec![UsageRecord {
+            ts: now,
+            model: "m".into(),
+            provider: "groq".into(),
+            upstream_model: None,
+            key_label: None,
+            prompt_tokens: Some(1),
+            completion_tokens: Some(2),
+            total_tokens: Some(3),
+            status: 200,
+            stream: None,
+        }];
+        let s = summarize(&records, &Quotas::new());
+        let text = format_summary(&s);
+        assert!(text.contains("Tokens — today"));
+        assert!(text.contains("By provider:"));
+        assert!(text.contains("groq"));
+        assert!(text.contains("Top models:"));
+        assert!(!text.contains("No usage recorded yet"));
+
+        let empty = summarize(&[], &Quotas::new());
+        assert!(format_summary(&empty).contains("No usage recorded yet"));
+    }
 }

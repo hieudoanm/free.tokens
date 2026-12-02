@@ -91,3 +91,42 @@ fn auth_fragment_shape() {
     assert_eq!(auth["freetokens"]["type"], json!("api"));
     assert_eq!(auth["freetokens"]["key"], json!(opencode::LOCAL_API_KEY));
 }
+
+#[test]
+fn provider_fragment_without_default_has_no_model_key() {
+    let models = vec![model("m1")];
+    let frag = opencode::provider_fragment("http://127.0.0.1:8787", &models, None);
+    // No default -> opencode keeps the user's existing top-level model.
+    assert!(frag.get("model").is_none());
+    assert!(frag["provider"]["freetokens"]["models"]["m1"].is_object());
+}
+
+#[test]
+fn models_map_uses_default_context_when_missing() {
+    let mut m = model("ctx-less");
+    m.context_length = None;
+    let map = opencode::models_map(&[m], None);
+    assert_eq!(map["ctx-less"]["limit"]["context"], json!(128_000));
+    assert_eq!(map["ctx-less"]["limit"]["output"], json!(8192));
+}
+
+#[test]
+fn merge_config_ignores_non_object_fragment() {
+    let existing = json!({"model": "keep/me"});
+    let merged = opencode::merge_config(&existing, &json!("not an object"));
+    // Nothing to merge — existing config returned unchanged.
+    assert_eq!(merged["model"], json!("keep/me"));
+}
+
+#[test]
+fn provider_ids_serialize_as_kebab_case() {
+    assert_eq!(
+        serde_json::to_string(&ProviderId::OllamaCloud).unwrap(),
+        "\"ollama-cloud\""
+    );
+    assert_eq!(
+        ProviderId::parse("ollama-cloud"),
+        Some(ProviderId::OllamaCloud)
+    );
+    assert_eq!(ProviderId::parse("bogus"), None);
+}

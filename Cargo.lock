@@ -786,7 +786,7 @@ dependencies = [
 
 [[package]]
 name = "free-tokens-cli"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "ansi-to-tui",
  "anyhow",
@@ -805,7 +805,7 @@ dependencies = [
 
 [[package]]
 name = "free-tokens-core"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "axum",
  "bytes",

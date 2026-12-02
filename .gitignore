@@ -12,3 +12,7 @@ node_modules/
 # Turbo / build cache
 .turbo/
 *.tsbuildinfo
+
+# Coverage output
+lcov.info
+coverage/
