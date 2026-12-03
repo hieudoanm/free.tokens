@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630">
   <rect width="1200" height="630" fill="#0a0f0b"/>
-  <rect x="80" y="180" width="120" height="120" rx="26" fill="#15803d"/>
-  <text x="140" y="262" font-family="ui-monospace, Menlo, monospace" font-size="64" font-weight="700" fill="#ffffff" text-anchor="middle">$</text>
+  <rect x="80" y="180" width="120" height="120" rx="26" fill="#75C99A"/>
+  <text x="140" y="262" font-family="ui-monospace, Menlo, monospace" font-size="64" font-weight="700" fill="#E6E8ED" text-anchor="middle">$</text>
   <text x="240" y="290" font-family="Helvetica, Arial, sans-serif" font-size="72" font-weight="700" fill="#f5f5f4">free.tokens</text>
   <text x="240" y="360" font-family="Helvetica, Arial, sans-serif" font-size="34" fill="#a7a29a">A local OpenAI-compatible proxy for free-tier LLM providers</text>
 </svg>
