@@ -1,12 +1,14 @@
 @import 'tailwindcss';
 
 @plugin 'daisyui' {
-  themes: freetokens --default;
+  themes:
+    freetokens-dark --default,
+    freetokens-light;
 }
 
 @plugin 'daisyui/theme' {
-  name: 'freetokens';
-  default: true;
+  name: 'freetokens-light';
+  default: false;
   prefersdark: false;
   color-scheme: 'light';
   --color-base-100: oklch(100% 0 0);
@@ -41,21 +43,21 @@
 
 @plugin 'daisyui/theme' {
   name: 'freetokens-dark';
-  default: false;
-  prefersdark: false;
+  default: true;
+  prefersdark: true;
   color-scheme: 'dark';
-  --color-base-100: #0a0f0b;
-  --color-base-200: #101a13;
-  --color-base-300: #1e2f24;
-  --color-base-content: #f5eef5;
+  --color-base-100: #121212;
+  --color-base-200: #181818;
+  --color-base-300: #282828;
+  --color-base-content: #ffffff;
   --color-primary: #4ade80;
   --color-primary-content: #052e16;
   --color-secondary: #2dd4bf;
   --color-secondary-content: #042f2e;
   --color-accent: #fbbf24;
   --color-accent-content: #451a03;
-  --color-neutral: oklch(14% 0.005 285.823);
-  --color-neutral-content: oklch(92% 0.004 286.32);
+  --color-neutral: #535353;
+  --color-neutral-content: #ffffff;
   --color-info: oklch(74% 0.16 232.661);
   --color-info-content: oklch(29% 0.066 243.157);
   --color-success: oklch(76% 0.177 163.223);
@@ -76,7 +78,7 @@
 
 /* theme toggle icons: moon shows in light mode, sun in dark mode */
 [data-theme='freetokens-dark'] .theme-icon-moon,
-[data-theme='freetokens'] .theme-icon-sun {
+[data-theme='freetokens-light'] .theme-icon-sun {
   display: none;
 }
 
