@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1080" viewBox="0 0 1080 1080">
+  <defs>
+    <pattern id="sqgrid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M32 0H0V32" fill="none" stroke="#E6E8ED" stroke-opacity=".045"/>
+    </pattern>
+    <linearGradient id="sqbg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1B1E26"/>
+      <stop offset="1" stop-color="#14161B"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1080" height="1080" fill="url(#sqbg)"/>
+  <rect width="1080" height="1080" fill="url(#sqgrid)"/>
+
+  <!-- Header -->
+  <g font-family="Arial, Helvetica, sans-serif" fill="#E6E8ED">
+    <text x="72" y="76" font-size="17" font-weight="700" letter-spacing="3">FREE.TOKENS</text>
+    <text x="1008" y="76" text-anchor="end" font-size="12" letter-spacing="2" fill="#7D8492">github.com/hieudoanm/free.tokens</text>
+  </g>
+  <path d="M72 100H1008" stroke="#E6E8ED" stroke-opacity=".18"/>
+
+  <!-- Mark in rounded box + title, centered as a group -->
+  <g transform="translate(330 215) scale(6.5625)">
+      <rect width="64" height="64" rx="14" fill="#75C99A"/>
+      <text x="32" y="43" font-family="ui-monospace, Menlo, monospace" font-size="30" font-weight="700" fill="#E6E8ED" text-anchor="middle">$</text>
+  </g>
+  <text x="540" y="780" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="96" font-weight="700" letter-spacing="10" fill="#E6E8ED">FREE.TOKENS</text>
+
+  <!-- Footer -->
+  <path d="M72 940H1008" stroke="#E6E8ED" stroke-opacity=".18"/>
+  <g font-family="Arial, Helvetica, sans-serif" font-size="13" fill="#7D8492" letter-spacing="1.5">
+    <text x="72" y="978">@hieudoanm</text>
+    <text x="1008" y="978" text-anchor="end">hieudoanm.github.io/free.tokens/</text>
+  </g>
+</svg>
