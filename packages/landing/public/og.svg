@@ -1,7 +1,42 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630">
-  <rect width="1200" height="630" fill="#0a0f0b"/>
-  <rect x="80" y="180" width="120" height="120" rx="26" fill="#75C99A"/>
-  <text x="140" y="262" font-family="ui-monospace, Menlo, monospace" font-size="64" font-weight="700" fill="#E6E8ED" text-anchor="middle">$</text>
-  <text x="240" y="290" font-family="Helvetica, Arial, sans-serif" font-size="72" font-weight="700" fill="#f5f5f4">free.tokens</text>
-  <text x="240" y="360" font-family="Helvetica, Arial, sans-serif" font-size="34" fill="#a7a29a">A local OpenAI-compatible proxy for free-tier LLM providers</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640">
+  <defs>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M32 0H0V32" fill="none" stroke="#E6E8ED" stroke-opacity=".045"/>
+    </pattern>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1B1E26"/>
+      <stop offset="1" stop-color="#14161B"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1280" height="640" fill="url(#bg)"/>
+  <rect width="1280" height="640" fill="url(#grid)"/>
+
+  <!-- Header -->
+  <g font-family="Arial, Helvetica, sans-serif" fill="#E6E8ED">
+    <text x="76" y="75" font-size="17" font-weight="700" letter-spacing="3">FREE.TOKENS</text>
+    <text x="1204" y="75" text-anchor="end" font-size="12" letter-spacing="2" fill="#7D8492">HIEUDOANM.GITHUB.IO</text>
+  </g>
+  <path d="M76 100H1204" stroke="#E6E8ED" stroke-opacity=".18"/>
+
+  <!-- Logo -->
+  <g transform="translate(75 105) scale(0.95)">
+<text x="210" y="330" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="200" font-weight="700" fill="#E6E8ED">$</text>
+  </g>
+
+  <!-- Main -->
+  <g font-family="Arial, Helvetica, sans-serif" fill="#E6E8ED">
+    <text x="490" y="190" font-size="16" letter-spacing="3" fill="#7D8492">LLM PROXY</text>
+    <text x="484" y="280" font-size="76" font-weight="700" letter-spacing="-4">free.tokens</text>
+    <text x="490" y="350" font-size="23" fill="#B0B5C0">A local OpenAI-compatible</text>
+    <text x="490" y="386" font-size="23" fill="#B0B5C0">proxy for free-tier</text>
+    <text x="490" y="422" font-size="23" fill="#B0B5C0">LLM providers, one endpoint.</text>
+  </g>
+
+  <!-- Footer -->
+  <path d="M76 570H1204" stroke="#E6E8ED" stroke-opacity=".18"/>
+  <g font-family="Arial, Helvetica, sans-serif" font-size="12" fill="#7D8492" letter-spacing="1.5">
+    <text x="76" y="598">RUST · LOCALHOST /V1 · MIT</text>
+    <text x="1204" y="598" text-anchor="end">HIEUDOANM.GITHUB.IO/FREE.TOKENS/</text>
+  </g>
 </svg>
