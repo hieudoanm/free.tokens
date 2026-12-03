@@ -48,9 +48,9 @@ pnpm run test     # vitest
 - `basePath`/`assetPrefix` are `/free.tokens` in production builds; `next/link`
   and metadata get it automatically, raw `<img src>` paths must include it (see
   the `LOGO` constant in `layout.tsx`).
-- Theme is light/dark via `data-theme="freetokens"`/`"freetokens-dark"` on
-  `<html>`; the init script in `layout.tsx` must stay in sync with
-  `ThemeToggle`'s storage key (`freetokens-theme`) and theme names.
+- Themes are `data-theme="freetokens-light"`/`"freetokens-dark"` on `<html>`;
+  the init script in `layout.tsx` must stay in sync with `ThemeToggle`'s storage
+  key (`freetokens-theme`) and theme names.
 - Fonts: Inter via `next/font`; mono stack for terminal/code only.
 - Raster assets (`logo.png`, `og.png`, `favicon.ico`) are rendered from the SVG
   sources with `rsvg-convert` + ImageMagick — regenerate them when the SVGs
