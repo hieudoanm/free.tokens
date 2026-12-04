@@ -98,6 +98,8 @@ free.tokens/
 ├── crates/
 │   ├── free-tokens-core/   # providers, keys, catalog, router, server, opencode
 │   └── free-tokens-cli/    # `free-tokens` binary (clap)
+├── packages/
+│   └── landing/            # @freetokens/landing — Next.js static site → GitHub Pages
 ├── Cargo.toml              # workspace
 ├── Makefile                # help/build/test/lint/fmt/install targets
 └── package.json            # workspace metadata (author/license convention)
